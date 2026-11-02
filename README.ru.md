@@ -16,7 +16,7 @@ cargo build --release
 
 ## Релизы
 
-Workflow `Build and release` (`.github/workflows/build.yml`) проверяет и собирает каждый push и pull request в `master`. Чтобы выпустить релиз:
+Workflow `Build and release` (`.github/workflows/build.yml`) запускается только по тегу версии, поэтому обычные коммиты не тратят минуты GitHub Actions. Его также можно запустить вручную во вкладке Actions: тогда DLL собирается без публикации релиза. Чтобы выпустить релиз:
 
 1. Указать `version` в `Cargo.toml` (например, `0.2.0`) и закоммитить в `master`.
 2. Отправить тег с той же версией:

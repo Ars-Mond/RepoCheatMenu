@@ -16,7 +16,7 @@ The output is `target/x86_64-pc-windows-msvc/release/version.dll`. The C runtime
 
 ## Releases
 
-The `Build and release` workflow (`.github/workflows/build.yml`) checks and builds every push and pull request to `master`. To publish a release:
+The `Build and release` workflow (`.github/workflows/build.yml`) runs only on version tags, so ordinary commits do not spend GitHub Actions minutes. It can also be started manually from the Actions tab to build the DLL without publishing a release. To publish a release:
 
 1. Set `version` in `Cargo.toml` (for example, `0.2.0`) and commit it to `master`.
 2. Push a matching tag:

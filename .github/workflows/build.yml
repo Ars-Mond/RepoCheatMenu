@@ -1,13 +1,10 @@
 name: Build and release
 
-# Every push and pull request to master is checked and built.
-# A pushed tag of the form vMAJOR.MINOR.PATCH that points to a commit on master additionally publishes a GitHub release with the DLL.
+# Runs only when a tag of the form vMAJOR.MINOR.PATCH is pushed: the tag is verified, the DLL is built and a GitHub release is published.
+# Ordinary pushes and pull requests do not trigger it. A manual run (Actions tab, "Run workflow") builds the DLL as an artifact without releasing.
 on:
   push:
-    branches: [master]
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
-  pull_request:
-    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +12,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
