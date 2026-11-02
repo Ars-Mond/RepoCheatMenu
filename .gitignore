@@ -1,1 +1,25 @@
+# Build output
 /target
+**/*.rs.bk
+*.pdb
+
+# Files the mod writes when run from the repository folder
+repo_cheat_menu.log
+repo_cheat_menu.toml
+/configs/
+
+# IDEs and editors
+.idea/
+.vscode/
+.vs/
+*.iml
+*.swp
+*~
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
