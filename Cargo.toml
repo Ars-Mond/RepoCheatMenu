@@ -1,0 +1,27 @@
+[package]
+name = "repo_cheat_menu"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Internal ImGui menu for R.E.P.O. (Unity/Mono), loaded through a version.dll proxy"
+publish = false
+
+[lib]
+# The game loads the mod as a `version.dll` proxy, so the output file must carry that name.
+name = "version"
+crate-type = ["cdylib"]
+
+[dependencies]
+# Provides the DXGI Present hook, the Dear ImGui DX11 renderer and MinHook. `imgui` and `windows` are used through its re-exports to keep versions in sync.
+hudhook = { version = "0.9.3", default-features = false, features = ["dx11"] }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.1.8"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.dev]
+panic = "abort"

@@ -1,0 +1,279 @@
+//! TOML storage for app preferences and cheat profiles.
+//!
+//! Files live next to the game executable (the process working directory):
+//! - `repo_cheat_menu.toml` holds [`AppSettings`];
+//! - `configs/<name>.toml` holds one [`CheatSettings`] profile each. The profile named `default` is loaded on startup.
+//!
+//! A profile looks like this; missing keys take default values:
+//!
+//! ```toml
+//! [health]
+//! godmode = true
+//!
+//! [movement]
+//! walk_mult = 2
+//!
+//! [flashlight]
+//! angle = 90
+//! ```
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+use crate::settings::{self, AppSettings, CheatSettings};
+
+/// Global preferences file.
+const APP_FILE: &str = "repo_cheat_menu.toml";
+/// Directory with profile files.
+const PROFILES_DIR: &str = "configs";
+/// Extension of profile files.
+const PROFILE_EXT: &str = "toml";
+/// Profile loaded automatically on startup.
+pub(crate) const DEFAULT_PROFILE: &str = "default";
+/// Longest accepted profile name, in characters.
+const MAX_PROFILE_NAME: usize = 63;
+
+/// Error of a configuration file operation.
+#[derive(Debug)]
+pub(crate) enum ConfigError {
+    /// The profile name is not accepted by [`is_valid_profile_name`].
+    InvalidName,
+    /// The file cannot be read or written.
+    Io(io::Error),
+    /// The file is not valid TOML or has values of the wrong type.
+    Parse(toml::de::Error),
+    /// The settings cannot be encoded as TOML.
+    Serialize(toml::ser::Error),
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidName => write!(f, "invalid profile name"),
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Parse(e) => write!(f, "invalid TOML: {}", e.message()),
+            Self::Serialize(e) => write!(f, "cannot encode TOML: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidName => None,
+            Self::Io(e) => Some(e),
+            Self::Parse(e) => Some(e),
+            Self::Serialize(e) => Some(e),
+        }
+    }
+}
+
+impl From<io::Error> for ConfigError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<toml::de::Error> for ConfigError {
+    fn from(e: toml::de::Error) -> Self {
+        Self::Parse(e)
+    }
+}
+
+impl From<toml::ser::Error> for ConfigError {
+    fn from(e: toml::ser::Error) -> Self {
+        Self::Serialize(e)
+    }
+}
+
+/// Returns `true` if `name` can be used as a profile file name: 1..=63 characters of letters, digits, spaces, `-` and `_`.
+///
+/// This also rules out path separators and `..`, so a profile can never escape the profiles directory.
+pub(crate) fn is_valid_profile_name(name: &str) -> bool {
+    let len = name.chars().count();
+    (1..=MAX_PROFILE_NAME).contains(&len)
+        && name.trim() == name
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+}
+
+fn profile_path(name: &str) -> Result<PathBuf, ConfigError> {
+    if !is_valid_profile_name(name) {
+        return Err(ConfigError::InvalidName);
+    }
+    Ok(PathBuf::from(PROFILES_DIR).join(format!("{name}.{PROFILE_EXT}")))
+}
+
+/// Parses a profile and clamps its values to the valid ranges.
+fn parse_profile(text: &str) -> Result<CheatSettings, ConfigError> {
+    Ok(toml::from_str::<CheatSettings>(text)?.clamped())
+}
+
+/// Parses app preferences and replaces invalid values with defaults.
+fn parse_app(text: &str) -> Result<AppSettings, ConfigError> {
+    Ok(toml::from_str::<AppSettings>(text)?.validated())
+}
+
+/// Loads [`AppSettings`] from the global file into the shared state. A missing file keeps the defaults.
+///
+/// # Errors
+///
+/// Returns [`ConfigError`] if the file exists but cannot be read or parsed.
+pub(crate) fn load_app() -> Result<(), ConfigError> {
+    let text = match fs::read_to_string(APP_FILE) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    settings::set_app(parse_app(&text)?);
+    Ok(())
+}
+
+/// Saves the current [`AppSettings`] to the global file.
+///
+/// # Errors
+///
+/// Returns [`ConfigError`] if the settings cannot be encoded or the file cannot be written.
+pub(crate) fn save_app() -> Result<(), ConfigError> {
+    fs::write(APP_FILE, toml::to_string(&settings::app())?)?;
+    Ok(())
+}
+
+/// Saves the current [`CheatSettings`] as profile `name`.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::InvalidName`] for an invalid name, or another [`ConfigError`] if the file cannot be written.
+pub(crate) fn save_profile(name: &str) -> Result<(), ConfigError> {
+    let path = profile_path(name)?;
+    let text = toml::to_string(&settings::cheat())?;
+    fs::create_dir_all(PROFILES_DIR)?;
+    fs::write(path, text)?;
+    Ok(())
+}
+
+/// Loads profile `name` into the shared state.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::InvalidName`] for an invalid name, or another [`ConfigError`] if the file cannot be read or parsed. The current settings are kept on error.
+pub(crate) fn load_profile(name: &str) -> Result<(), ConfigError> {
+    let text = fs::read_to_string(profile_path(name)?)?;
+    settings::set_cheat(parse_profile(&text)?);
+    Ok(())
+}
+
+/// Deletes profile `name`.
+///
+/// # Errors
+///
+/// Returns [`ConfigError::InvalidName`] for an invalid name, or [`ConfigError::Io`] if the file cannot be removed.
+pub(crate) fn delete_profile(name: &str) -> Result<(), ConfigError> {
+    fs::remove_file(profile_path(name)?)?;
+    Ok(())
+}
+
+/// Returns `true` if profile `name` exists.
+pub(crate) fn profile_exists(name: &str) -> bool {
+    profile_path(name).is_ok_and(|path| path.is_file())
+}
+
+/// Lists saved profiles, sorted by name. A missing directory yields an empty list.
+pub(crate) fn list_profiles() -> Vec<String> {
+    let Ok(entries) = fs::read_dir(PROFILES_DIR) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|entry| {
+            let path = entry.path();
+            let has_ext = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(PROFILE_EXT));
+            let stem = path.file_stem()?.to_str()?.to_owned();
+            (has_ext && is_valid_profile_name(&stem)).then_some(stem)
+        })
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{DEFAULT_MENU_KEY, Language};
+
+    #[test]
+    fn profile_round_trips_through_toml() {
+        let mut original = CheatSettings::DEFAULT;
+        original.health.godmode = true;
+        original.movement.walk_mult = 3;
+        original.flashlight.angle = 90;
+        original.flashlight.allow_in_crouch = true;
+
+        let text = toml::to_string(&original).expect("settings always encode");
+        assert!(text.contains("[health]"));
+        assert_eq!(parse_profile(&text).expect("encoded text parses"), original);
+    }
+
+    #[test]
+    fn missing_keys_take_defaults() {
+        let parsed = parse_profile("[movement]\nwalk_mult = 2\n").expect("valid TOML");
+        let mut expected = CheatSettings::DEFAULT;
+        expected.movement.walk_mult = 2;
+        assert_eq!(parsed, expected);
+        assert_eq!(
+            parse_profile("").expect("empty file is valid"),
+            CheatSettings::DEFAULT
+        );
+    }
+
+    #[test]
+    fn unknown_keys_are_ignored() {
+        let parsed = parse_profile(
+            "[health]\ngodmode = true\nremoved_feature = 1\n\n[esp]\nenemies = true\n",
+        )
+        .expect("unknown keys are allowed");
+        assert!(parsed.health.godmode);
+    }
+
+    #[test]
+    fn wrong_types_are_rejected() {
+        assert!(matches!(
+            parse_profile("[health]\ngodmode = \"maybe\"\n"),
+            Err(ConfigError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn parsed_values_are_clamped() {
+        let parsed = parse_profile("[movement]\nsprint_mult = 50\n[flashlight]\nintensity = 0\n")
+            .expect("valid TOML");
+        assert_eq!(parsed.movement.sprint_mult, 5);
+        assert_eq!(parsed.flashlight.intensity, 10);
+    }
+
+    #[test]
+    fn app_settings_parse_and_validate() {
+        let app = parse_app("menu_key = 999\nlanguage = \"russian\"\n").expect("valid TOML");
+        assert_eq!(app.menu_key, DEFAULT_MENU_KEY);
+        assert_eq!(app.language, Language::Russian);
+        assert!(parse_app("language = \"klingon\"\n").is_err());
+    }
+
+    #[test]
+    fn profile_names_cannot_escape_directory() {
+        assert!(is_valid_profile_name("default"));
+        assert!(is_valid_profile_name("My profile_2"));
+        assert!(is_valid_profile_name("Профиль"));
+        assert!(!is_valid_profile_name(""));
+        assert!(!is_valid_profile_name("../evil"));
+        assert!(!is_valid_profile_name("a\\b"));
+        assert!(!is_valid_profile_name(" padded "));
+        assert!(!is_valid_profile_name(&"x".repeat(64)));
+    }
+}

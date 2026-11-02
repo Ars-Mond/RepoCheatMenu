@@ -1,0 +1,80 @@
+# RepoCheatMenu
+
+**English** | [Русский](README.ru.md)
+
+An internal menu for **R.E.P.O.** written in Rust with Dear ImGui. It is a port of the RepoHax C++ study project: the Unity/Mono SDK, hooks and menu were rewritten from scratch, while feature logic follows the original code.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the project is structured.
+
+## Building
+
+```bash
+cargo build --release
+```
+
+The output is `target/x86_64-pc-windows-msvc/release/version.dll`. The C runtime is linked statically (`.cargo/config.toml`), so the VC++ Redistributable is not required.
+
+## Installation
+
+1. Copy `version.dll` into the folder that contains `REPO.exe`.
+2. Start the game. The `~` key opens and closes the menu (it can be changed in the settings).
+
+If the menu does not appear, launch the game with `-force-d3d11`: the overlay renders through Direct3D 11 only.
+
+Files the mod creates in the game folder:
+
+| File | Purpose |
+|---|---|
+| `repo_cheat_menu.log` | startup and error log |
+| `repo_cheat_menu.toml` | menu hotkey and language |
+| `configs/<name>.toml` | settings profiles; `default` is loaded on startup |
+
+Example profile (missing keys take default values):
+
+```toml
+[health]
+godmode = true
+
+[movement]
+inf_stamina = true
+walk_mult = 2
+
+[flashlight]
+angle = 90
+```
+
+## Ported so far
+
+- [x] Loading through the `version.dll` proxy
+- [x] Waiting for Mono and the first `Update`, resolving classes by name
+- [x] ImGui menu: tabs, Cyrillic text (system Segoe UI font), English and Russian
+- [x] Rebindable menu hotkey, game input blocking, free cursor
+- [x] TOML profiles: save, load, delete, reset; `default` is loaded automatically
+- [x] Health: godmode, heal to max
+- [x] Movement: infinite stamina, walk/sprint/crouch speed multipliers, infinite jumps, no tumbling
+- [x] Flashlight: intensity, angle, works while crouching
+
+## Still to port
+
+- [ ] Grabbing: strength, range, no overcharge
+- [ ] Upgrades and health packs: apply to self, auto-apply
+- [ ] Enemies: spawn, blind, unlimited hold time, kill all
+- [ ] Players: tumble, kill, revive, voice chat
+- [ ] Vision: enhanced vision, third person, FOV, dead head charge
+- [ ] ESP (enemies, players, valuables, extraction points, truck, cosmetic boxes) and chams. Requires a PlayerLoop (`PostLateUpdate`) hook and world-to-screen projection.
+- [ ] Valuables: no damage, zero/max price, spawn
+- [ ] Weapons: battery, laser sight
+- [ ] Items and cosmetics: spawn, unlock, extraction limit
+- [ ] Level: completed level count, next level, map filter, currency, freeze extraction, teleport to truck
+- [ ] ESP colors in settings
+- [ ] Tab icons, upgrade images and the Nunito Sans font
+
+## Checks
+
+```bash
+cargo fmt --all
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-features
+```
+
+> This is a study project. Use it only in single-player or with the consent of everyone in the lobby.
