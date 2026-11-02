@@ -14,6 +14,20 @@ cargo build --release
 
 The output is `target/x86_64-pc-windows-msvc/release/version.dll`. The C runtime is linked statically (`.cargo/config.toml`), so the VC++ Redistributable is not required.
 
+## Releases
+
+The `Build and release` workflow (`.github/workflows/build.yml`) checks and builds every push and pull request to `master`. To publish a release:
+
+1. Set `version` in `Cargo.toml` (for example, `0.2.0`) and commit it to `master`.
+2. Push a matching tag:
+
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+The release is published only if the tag has the form `vMAJOR.MINOR.PATCH`, points to a commit on `master` and matches the `Cargo.toml` version. It contains `version.dll` and its SHA-256 checksum.
+
 ## Installation
 
 1. Copy `version.dll` into the folder that contains `REPO.exe`.

@@ -14,6 +14,20 @@ cargo build --release
 
 Результат: `target/x86_64-pc-windows-msvc/release/version.dll`. CRT слинкован статически (`.cargo/config.toml`), поэтому VC++ Redistributable не нужен.
 
+## Релизы
+
+Workflow `Build and release` (`.github/workflows/build.yml`) проверяет и собирает каждый push и pull request в `master`. Чтобы выпустить релиз:
+
+1. Указать `version` в `Cargo.toml` (например, `0.2.0`) и закоммитить в `master`.
+2. Отправить тег с той же версией:
+
+   ```bash
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+Релиз публикуется, только если тег имеет вид `vMAJOR.MINOR.PATCH`, указывает на коммит из `master` и совпадает с версией в `Cargo.toml`. В релиз попадают `version.dll` и файл с её SHA-256.
+
 ## Установка
 
 1. Скопировать `version.dll` в папку с `REPO.exe`.
