@@ -2,23 +2,25 @@
 //!
 //! Everything here runs on the Unity main thread from hooks. Shared state lives in small mutex-guarded statics that store object ids (pointer values) rather than pointers, and no lock is ever held across a call into managed code, because managed code may re-enter other hooks.
 
+use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::binding::call_thunk;
 use super::classes::{
-    CosmeticWorldObject, CosmeticWorldObjectSetup, Enemy, EnemyDirector, EnemyParent,
-    EnemyRigidbody, EnemySetup, EnemySlowMouth, EnemyState, ExtractionPoint, ExtractionState,
-    GameDirector, GameState, Item, ItemGun, ItemHealthPack, ItemToggle, ItemUpgrade, Level,
-    LevelGenerator, LevelValuables, MenuManager, MenuState, MetaManager,
-    PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth, PlayerHealthGrab, PlayerTumble,
-    PlayerVoiceChat, PrefabRef, PunManager, RoundDirector, RunManager, SemiFunc, SpectateCamera,
-    StatsManager, TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read, read_static,
-    write,
+    CosmeticAsset, CosmeticStatus, CosmeticTokenUi, CosmeticTypeAsset, CosmeticWorldObject,
+    CosmeticWorldObjectSetup, Enemy, EnemyDirector, EnemyParent, EnemyRigidbody, EnemySetup,
+    EnemySlowMouth, EnemyState, ExtractionPoint, ExtractionState, GameDirector, GameState, Item,
+    ItemGun, ItemHealthPack, ItemToggle, ItemUpgrade, Level, LevelGenerator, LevelValuables,
+    MenuManager, MenuState, MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth,
+    PlayerHealthGrab, PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager, RoundDirector,
+    RunManager, SemiFunc, SpectateCamera, StatsManager, TruckSafetySpawnPoint, ValuableDirector,
+    ValuableObject, read, read_static, write,
 };
 use super::state::{
-    self, COSMETIC_RARITIES, Command, EspFrame, EspMarker, GameView, HealthPackKind, LevelInfo,
-    MarkerParts, ObjectId, PlayerInfo, ScreenRect, UpgradeKind, UsableItem,
+    self, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticsView, EspFrame, EspMarker, GameView,
+    HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts, ObjectId, PlayerInfo, ScreenRect,
+    UpgradeKind, UsableItem,
 };
 use super::unity::{
     self, Behaviour, Bounds, CallError, CallResult, Camera, Collider, Color, CommandBuffer,
@@ -774,6 +776,9 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
                 )
             }
         }
+        Command::UnlockCosmetic(index) => unlock_cosmetic(index),
+        Command::AddCosmeticTokens { rarity, count } => add_cosmetic_tokens(rarity, count),
+        Command::RemoveCosmeticToken => remove_cosmetic_token(),
         Command::TeleportFarthestBox if host_in_game => teleport_farthest_box(),
         Command::SpawnCosmeticBox(rarity) if host_in_game => spawn_cosmetic_box(rarity),
         Command::SetCurrency(value) if host_in_game => {
@@ -1197,14 +1202,12 @@ fn build_view() -> GameView {
             .ok();
         }
     }
+    view.cosmetics = cosmetics_view();
     view
 }
 
 /// Whether [`apply_no_aggro`] added the local player to the current `EnemyDirector.debugNoVision`, so turning the option off removes only its own entry.
 static NO_AGGRO_ADDED: AtomicBool = AtomicBool::new(false);
-
-/// `Add(string)` and `Remove(string)` of `List<string>`, resolved from the first list seen; `None` if either is missing.
-static STRING_LIST_METHODS: OnceLock<Option<(mono::Method, mono::Method)>> = OnceLock::new();
 
 /// Keeps the local player in or out of `EnemyDirector.debugNoVision` according to the "no aggro" option.
 ///
@@ -1244,35 +1247,232 @@ fn apply_no_aggro(cheat: &CheatSettings) -> CallResult<()> {
         return Ok(());
     }
 
-    let (add, remove) = string_list_methods(list)?;
-    let (method, name) = if enabled {
-        (add, "List<string>.Add")
+    let (name, label) = if enabled {
+        (c"Add", "List<string>.Add")
     } else {
-        (remove, "List<string>.Remove")
+        (c"Remove", "List<string>.Remove")
     };
+    let method = collection_method(list, name, 1, label)?;
     // SAFETY: main thread; both methods take one string, passed as the object pointer.
     unsafe { method.invoke(list, &mut [steam_id.cast()]) }
-        .map_err(|_| CallError::Exception(name))?;
+        .map_err(|_| CallError::Exception(label))?;
     NO_AGGRO_ADDED.store(enabled, Ordering::Relaxed);
     Ok(())
 }
 
-/// Returns `Add(string)` and `Remove(string)` of the class of `list`.
+/// Finds a method with `params` parameters on the runtime class of `collection`.
 ///
-/// `List<string>` is a constructed generic that cannot be looked up by name, so its class is taken from a live instance.
-fn string_list_methods(list: ObjPtr) -> CallResult<(mono::Method, mono::Method)> {
-    let methods = STRING_LIST_METHODS.get_or_init(|| {
-        // SAFETY: the caller passes a live List<string>.
-        let class = unsafe { mono::object_class(list, c"List`1") }?;
-        let find = |name| {
-            class
-                .method(name, mono::MethodQuery::Params(1))
-                .inspect_err(|error| crate::log_warn!("{error}"))
-                .ok()
-        };
-        Some((find(c"Add")?, find(c"Remove")?))
+/// Constructed generics such as `List<string>` cannot be looked up by name, so the class is taken from a live instance. `label` names the method in errors.
+fn collection_method(
+    collection: ObjPtr,
+    name: &'static CStr,
+    params: i32,
+    label: &'static str,
+) -> CallResult<mono::Method> {
+    // SAFETY: callers pass a live managed object.
+    let class =
+        unsafe { mono::object_class(collection, c"List`1") }.ok_or(CallError::Null(label))?;
+    class
+        .method(name, mono::MethodQuery::Params(params))
+        .map_err(|error| {
+            crate::log_warn!("{error}");
+            CallError::Unavailable(label)
+        })
+}
+
+/// The cosmetics catalog with the `MetaManager` and asset count it was built from.
+struct CosmeticCatalog {
+    meta: ObjectId,
+    count: usize,
+    entries: Arc<[CosmeticInfo]>,
+}
+
+static COSMETIC_CATALOG: Mutex<Option<CosmeticCatalog>> = Mutex::new(None);
+
+/// Returns the live `MetaManager`.
+fn meta_manager() -> CallResult<MetaManager> {
+    // SAFETY: the static field address was resolved at startup.
+    let meta = unsafe { read_static(MetaManager::instance()) };
+    Ok(MetaManager(require(meta.0, "MetaManager")?))
+}
+
+/// Reads the cosmetics collection of the local profile; `None` until `MetaManager` exists.
+fn cosmetics_view() -> Option<CosmeticsView> {
+    // SAFETY: the static field address was resolved at startup.
+    let meta = unsafe { read_static(MetaManager::instance()) }.non_null()?;
+    // SAFETY: `meta` is live; the lists hold null or live assets, and ints.
+    let (assets, unlocks, tokens) = unsafe {
+        (
+            list::<CosmeticAsset>(read(meta.cosmetic_assets())),
+            list::<i32>(read(meta.cosmetic_unlocks())),
+            list::<i32>(read(meta.cosmetic_tokens())),
+        )
+    };
+    let catalog = cosmetic_catalog(meta, &assets);
+    Some(CosmeticsView::new(catalog, &unlocks, &tokens))
+}
+
+/// Returns the cached catalog, rebuilding it when the collection changes.
+///
+/// The asset list is fixed once `MetaManager` has loaded, so names are read once instead of every frame.
+fn cosmetic_catalog(meta: MetaManager, assets: &[CosmeticAsset]) -> Arc<[CosmeticInfo]> {
+    let id = meta.0 as ObjectId;
+    if let Some(catalog) = lock(&COSMETIC_CATALOG)
+        .as_ref()
+        .filter(|catalog| catalog.meta == id && catalog.count == assets.len())
+    {
+        return Arc::clone(&catalog.entries);
+    }
+
+    // SAFETY: `meta` is live; the list holds null or live type assets.
+    let types: Vec<(i32, String)> =
+        unsafe { list::<CosmeticTypeAsset>(read(meta.cosmetic_type_assets())) }
+            .into_iter()
+            .filter_map(|asset| asset.non_null())
+            // SAFETY: `asset` is live; its name is null or a live string.
+            .map(|asset| unsafe {
+                (
+                    read(asset.cosmetic_type()),
+                    mono::read_string(read(asset.type_name())).unwrap_or_default(),
+                )
+            })
+            .collect();
+    let finalized = CosmeticStatus::finalized();
+    let entries: Arc<[CosmeticInfo]> = assets
+        .iter()
+        .enumerate()
+        .map(|(index, asset)| {
+            let Some(asset) = asset.non_null() else {
+                return CosmeticInfo {
+                    name: format!("#{index}"),
+                    type_name: String::new(),
+                    rarity: 0,
+                    finalized: false,
+                };
+            };
+            // SAFETY: `asset` is live; its name is null or a live string.
+            let (name, kind, rarity, status) = unsafe {
+                (
+                    mono::read_string(read(asset.asset_name())).unwrap_or_default(),
+                    read(asset.cosmetic_type()),
+                    read(asset.rarity()),
+                    read(asset.status()),
+                )
+            };
+            CosmeticInfo {
+                name: if name.is_empty() {
+                    format!("#{index}")
+                } else {
+                    name
+                },
+                type_name: types
+                    .iter()
+                    .find(|(type_id, _)| *type_id == kind)
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or_default(),
+                rarity: usize::try_from(rarity).unwrap_or(0),
+                finalized: status == finalized,
+            }
+        })
+        .collect();
+    *lock(&COSMETIC_CATALOG) = Some(CosmeticCatalog {
+        meta: id,
+        count: assets.len(),
+        entries: Arc::clone(&entries),
     });
-    methods.ok_or(CallError::Unavailable("List<string>.Add/Remove"))
+    entries
+}
+
+/// Unlocks the cosmetic with this index in `MetaManager.cosmeticAssets`; the game saves the collection itself.
+fn unlock_cosmetic(index: usize) -> CallResult<()> {
+    let meta = meta_manager()?;
+    // SAFETY: `meta` is live; the list holds null or live assets.
+    let assets = unsafe { list::<CosmeticAsset>(read(meta.cosmetic_assets())) };
+    let asset = assets
+        .get(index)
+        .and_then(|asset| asset.non_null())
+        .ok_or(CallError::Null("CosmeticAsset"))?;
+    // SAFETY: main thread; `CosmeticUnlock` is `bool (MetaManager, CosmeticAsset)`.
+    unsafe {
+        call_thunk!(
+            MetaManager::cosmetic_unlock(),
+            "MetaManager.CosmeticUnlock",
+            fn(MetaManager, CosmeticAsset) -> MonoBool,
+            (meta, asset)
+        )
+    }
+    .map(drop)
+}
+
+/// Adds unspent tokens of `rarity` to `MetaManager.cosmeticTokens`.
+///
+/// The list is changed directly and saved once: `CosmeticTokenAdd` saves after every token and throws while the HUD token row does not exist, e.g. in the main menu.
+fn add_cosmetic_tokens(rarity: usize, count: u32) -> CallResult<()> {
+    if rarity >= COSMETIC_RARITIES {
+        return Ok(());
+    }
+    let Ok(mut rarity) = i32::try_from(rarity) else {
+        return Ok(());
+    };
+    let meta = meta_manager()?;
+    // SAFETY: `meta` is live.
+    let tokens = require(
+        unsafe { read(meta.cosmetic_tokens()) },
+        "MetaManager.cosmeticTokens",
+    )?;
+    let add = collection_method(tokens, c"Add", 1, "List<int>.Add")?;
+    for _ in 0..count.min(MAX_TOKENS_PER_ADD) {
+        // SAFETY: main thread; `Add(int)` receives a pointer to its int argument.
+        unsafe { add.invoke(tokens, &mut [(&raw mut rarity).cast()]) }
+            .map_err(|_| CallError::Exception("List<int>.Add"))?;
+    }
+    save_cosmetic_tokens(meta)
+}
+
+/// Removes the most recently added unspent token, the one the cosmetic machine would spend next.
+fn remove_cosmetic_token() -> CallResult<()> {
+    let meta = meta_manager()?;
+    // SAFETY: `meta` is live.
+    let tokens = require(
+        unsafe { read(meta.cosmetic_tokens()) },
+        "MetaManager.cosmeticTokens",
+    )?;
+    // SAFETY: `tokens` is a live List<int>.
+    let len = unsafe { mono::list_slice::<i32>(tokens) }.len();
+    let Some(Ok(mut last)) = len.checked_sub(1).map(i32::try_from) else {
+        return Ok(());
+    };
+    let remove_at = collection_method(tokens, c"RemoveAt", 1, "List<int>.RemoveAt")?;
+    // SAFETY: main thread; `RemoveAt(int)` receives a pointer to its int argument, a valid index.
+    unsafe { remove_at.invoke(tokens, &mut [(&raw mut last).cast()]) }
+        .map_err(|_| CallError::Exception("List<int>.RemoveAt"))?;
+    save_cosmetic_tokens(meta)
+}
+
+/// Saves the collection and redraws the HUD token row if it exists.
+fn save_cosmetic_tokens(meta: MetaManager) -> CallResult<()> {
+    // SAFETY: main thread; `Save` is `void (MetaManager)`.
+    unsafe {
+        call_thunk!(
+            MetaManager::save(),
+            "MetaManager.Save",
+            fn(MetaManager) -> (),
+            (meta)
+        )
+    }?;
+    // SAFETY: the static field address was resolved at startup.
+    if let Some(row) = unsafe { read_static(CosmeticTokenUi::instance()) }.non_null() {
+        // SAFETY: main thread; `Setup` is `void (CosmeticTokenUI)`.
+        unsafe {
+            call_thunk!(
+                CosmeticTokenUi::setup(),
+                "CosmeticTokenUI.Setup",
+                fn(CosmeticTokenUi) -> (),
+                (row)
+            )
+        }?;
+    }
+    Ok(())
 }
 
 /// Camera values changed for the current frame, restored before presenting.

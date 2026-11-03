@@ -1032,7 +1032,7 @@ pub(crate) unsafe fn array_slice<'a, T>(array: ObjPtr) -> &'a [T] {
     }
 }
 
-/// Field offsets of `System.Collections.Generic.List<T>` for reference types.
+/// Field offsets of `System.Collections.Generic.List<T>`.
 #[derive(Clone, Copy)]
 struct ListLayout {
     items: usize,
@@ -1060,16 +1060,16 @@ fn list_layout(list: ObjPtr) -> Option<ListLayout> {
     })
 }
 
-/// Returns the elements of a managed `List<T>` of reference type elements.
+/// Returns the elements of a managed `List<T>`: object pointers for reference types, or the values themselves for value types such as `int`.
 ///
 /// # Safety
 ///
-/// `list` must be null or a live `List<T>` whose elements have the layout of `T` (an object pointer), and must stay alive and unmodified while the slice is used.
+/// `list` must be null or a live `List<T>` whose elements have the layout of `T`, and must stay alive and unmodified while the slice is used.
 pub(crate) unsafe fn list_slice<'a, T>(list: ObjPtr) -> &'a [T] {
     if list.is_null() {
         return &[];
     }
-    // Every List<T> of reference types shares one layout, so it is resolved once from the first list seen.
+    // The fields of List<T> (an array reference and integers) do not depend on T, so every instantiation shares one layout, resolved once from the first list seen.
     let Some(layout) = list_layout(list) else {
         return &[];
     };

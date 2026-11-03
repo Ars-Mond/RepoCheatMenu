@@ -102,6 +102,69 @@ impl HealthPackKind {
 /// Cosmetic box rarities, by index in `ValuableDirector.cosmeticWorldObjectSetups`.
 pub(crate) const COSMETIC_RARITIES: usize = 4;
 
+/// Most cosmetic tokens one [`Command::AddCosmeticTokens`] adds.
+pub(crate) const MAX_TOKENS_PER_ADD: u32 = 50;
+
+/// A cosmetic of the collection, by its index in `MetaManager.cosmeticAssets`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CosmeticInfo {
+    pub(crate) name: String,
+    /// Display name of the slot type (hat, glasses, ...), empty if the game has none.
+    pub(crate) type_name: String,
+    /// Rarity index, `0..COSMETIC_RARITIES`.
+    pub(crate) rarity: usize,
+    /// Released cosmetic; others are still in development and may look broken.
+    pub(crate) finalized: bool,
+}
+
+/// The cosmetics collection of the local profile.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct CosmeticsView {
+    /// Every cosmetic of the game; rebuilt only when the collection changes, so the per-frame snapshot shares it.
+    pub(crate) catalog: Arc<[CosmeticInfo]>,
+    /// Whether each catalog entry is unlocked, by the same index.
+    pub(crate) unlocked: Vec<bool>,
+    /// Number of unspent tokens per rarity.
+    pub(crate) tokens: [u32; COSMETIC_RARITIES],
+}
+
+impl CosmeticsView {
+    /// Builds the view from the raw game lists: `unlocks` holds catalog indices, `tokens` holds rarity indices.
+    ///
+    /// Out-of-range values, which a damaged save could contain, are ignored.
+    pub(crate) fn new(catalog: Arc<[CosmeticInfo]>, unlocks: &[i32], tokens: &[i32]) -> Self {
+        let mut unlocked = vec![false; catalog.len()];
+        for &index in unlocks {
+            if let Some(slot) = usize::try_from(index)
+                .ok()
+                .and_then(|index| unlocked.get_mut(index))
+            {
+                *slot = true;
+            }
+        }
+        let mut counts = [0u32; COSMETIC_RARITIES];
+        for &rarity in tokens {
+            if let Some(count) = usize::try_from(rarity)
+                .ok()
+                .and_then(|rarity| counts.get_mut(rarity))
+            {
+                *count = count.saturating_add(1);
+            }
+        }
+        Self {
+            catalog,
+            unlocked,
+            tokens: counts,
+        }
+    }
+
+    /// Whether the catalog entry `index` is unlocked; `false` for unknown indices.
+    #[must_use]
+    pub(crate) fn is_unlocked(&self, index: usize) -> bool {
+        self.unlocked.get(index).copied().unwrap_or(false)
+    }
+}
+
 /// A usable item lying in the level (upgrade or medkit).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsableItem<K> {
@@ -151,6 +214,8 @@ pub(crate) struct GameView {
     /// Whether an extraction point is currently active, while a round is running.
     pub(crate) extraction_active: Option<bool>,
     pub(crate) truck_available: bool,
+    /// The cosmetics collection, once `MetaManager` has loaded it.
+    pub(crate) cosmetics: Option<CosmeticsView>,
 }
 
 /// Screen-space rectangle in game pixels, origin at the top left.
@@ -254,6 +319,15 @@ pub(crate) enum Command {
     ToggleLevelBan(usize),
     TeleportToTruck,
     UnlockAllCosmetics,
+    /// Unlocks the cosmetic with this index in `MetaManager.cosmeticAssets`.
+    UnlockCosmetic(usize),
+    /// Adds unspent tokens of a rarity, spent at the cosmetic machine in the shop.
+    AddCosmeticTokens {
+        rarity: usize,
+        count: u32,
+    },
+    /// Removes the most recently added unspent token.
+    RemoveCosmeticToken,
     ResetCosmetics,
     TeleportFarthestBox,
     SpawnCosmeticBox(usize),
@@ -306,6 +380,24 @@ pub(crate) fn esp() -> Arc<EspFrame> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cosmetic(name: &str) -> CosmeticInfo {
+        CosmeticInfo {
+            name: name.to_owned(),
+            type_name: String::new(),
+            rarity: 0,
+            finalized: true,
+        }
+    }
+
+    #[test]
+    fn cosmetics_view_counts_unlocks_and_tokens() {
+        let catalog: Arc<[CosmeticInfo]> = vec![cosmetic("a"), cosmetic("b"), cosmetic("c")].into();
+        let view = CosmeticsView::new(catalog, &[2, 0, 7, -1], &[1, 1, 3, 4, -2]);
+        assert_eq!(view.unlocked, vec![true, false, true]);
+        assert!(view.is_unlocked(2) && !view.is_unlocked(1) && !view.is_unlocked(99));
+        assert_eq!(view.tokens, [0, 2, 0, 1]);
+    }
 
     #[test]
     fn upgrade_kinds_match_asset_names() {

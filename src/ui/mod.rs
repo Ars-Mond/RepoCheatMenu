@@ -39,7 +39,7 @@ const VK_ESCAPE: i32 = 0x1B;
 const VK_FIRST_KEYBOARD: i32 = 0x08;
 
 /// Tabs in the order of the original menu.
-const TABS: [(Text, &str); 8] = [
+const TABS: [(Text, &str); 9] = [
     (Text::TabStats, "stats"),
     (Text::TabEntities, "entities"),
     (Text::TabVision, "vision"),
@@ -47,6 +47,7 @@ const TABS: [(Text, &str); 8] = [
     (Text::TabItems, "items"),
     (Text::TabLevel, "level"),
     (Text::TabMisc, "misc"),
+    (Text::TabCosmetics, "cosmetics"),
     (Text::TabSettings, "settings"),
 ];
 
@@ -65,6 +66,15 @@ pub(crate) struct Menu {
     selected_item: usize,
     selected_rarity: usize,
     currency_input: String,
+    cosmetic_search: String,
+    /// `0` shows every rarity, otherwise rarity index + 1.
+    cosmetic_rarity_filter: usize,
+    cosmetic_only_locked: bool,
+    cosmetic_show_unfinished: bool,
+    /// Index in the cosmetics catalog.
+    selected_cosmetic: Option<usize>,
+    token_rarity: usize,
+    token_count: i32,
 }
 
 impl Menu {
@@ -84,6 +94,13 @@ impl Menu {
             selected_item: 0,
             selected_rarity: 0,
             currency_input: String::new(),
+            cosmetic_search: String::new(),
+            cosmetic_rarity_filter: 0,
+            cosmetic_only_locked: false,
+            cosmetic_show_unfinished: false,
+            selected_cosmetic: None,
+            token_rarity: 0,
+            token_count: 1,
         };
         menu.refresh_profiles();
         menu
@@ -234,6 +251,7 @@ impl ImguiRenderLoop for Menu {
                         4 => tabs::items(self, &mut ctx),
                         5 => tabs::level(&mut ctx),
                         6 => tabs::misc(self, &mut ctx),
+                        7 => tabs::cosmetics(self, &mut ctx),
                         _ => tabs::settings(self, &mut ctx),
                     }
                 }

@@ -483,9 +483,48 @@ mono_class! {
 mono_class! {
     /// `MetaManager`: cosmetics collection.
     pub(crate) struct MetaManager in meta_manager = (ASM, c"", c"MetaManager") {
+        field cosmetic_assets: ObjPtr = c"cosmeticAssets";
+        field cosmetic_type_assets: ObjPtr = c"cosmeticTypeAssets";
+        field cosmetic_unlocks: ObjPtr = c"cosmeticUnlocks";
+        field cosmetic_tokens: ObjPtr = c"cosmeticTokens";
         static instance: MetaManager = c"instance";
+        method cosmetic_unlock = (c"CosmeticUnlock", Params(1));
+        method save = (c"Save", Params(0));
         method cosmetic_unlock_all = (c"CosmeticUnlockAll", Params(0));
         method reset = (c"Reset", Params(0));
+    }
+}
+
+mono_class! {
+    /// `CosmeticAsset`: one cosmetic of the collection, a scriptable object listed in `MetaManager.cosmeticAssets`.
+    pub(crate) struct CosmeticAsset in cosmetic_asset = (ASM, c"", c"CosmeticAsset") {
+        field status: i32 = c"status";
+        field asset_name: ObjPtr = c"assetName";
+        field cosmetic_type: i32 = c"type";
+        field rarity: i32 = c"rarity";
+    }
+}
+
+mono_class! {
+    /// `CosmeticAsset.Status`: development stage of a cosmetic.
+    pub(crate) struct CosmeticStatus in cosmetic_status = (ASM, c"", c"CosmeticAsset/Status") {
+        literal finalized = c"Finalized";
+    }
+}
+
+mono_class! {
+    /// `CosmeticTypeAsset`: display name of a cosmetic slot type.
+    pub(crate) struct CosmeticTypeAsset in cosmetic_type_asset = (ASM, c"", c"CosmeticTypeAsset") {
+        field cosmetic_type: i32 = c"type";
+        field type_name: ObjPtr = c"typeName";
+    }
+}
+
+mono_class! {
+    /// `CosmeticTokenUI`: the HUD row of cosmetic tokens.
+    pub(crate) struct CosmeticTokenUi in cosmetic_token_ui = (ASM, c"", c"CosmeticTokenUI") {
+        static instance: CosmeticTokenUi = c"instance";
+        method setup = (c"Setup", Params(0));
     }
 }
 
@@ -548,6 +587,10 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         TruckSafetySpawnPoint::resolve(),
         PlayerDeathHead::resolve(),
         MetaManager::resolve(),
+        CosmeticAsset::resolve(),
+        CosmeticStatus::resolve(),
+        CosmeticTypeAsset::resolve(),
+        CosmeticTokenUi::resolve(),
     ])
 }
 

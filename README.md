@@ -89,7 +89,8 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
 - **Valuables**: ESP mode within a distance, no damage (host), set all prices to zero or maximum (host), extraction points ESP, freeze extraction (host), activate the next extraction point, spawn a valuable with a starting price (host)
 - **Items**: full weapon battery (host), laser sight, spawn items (host)
 - **Level**: change the completed levels count (host), skip to the next level (host), map filter (host)
-- **Miscellaneous**: truck ESP, teleport to truck, unlock or reset cosmetics, remove the cosmetic box limit, cosmetic boxes ESP, teleport the farthest box (host), spawn a cosmetic box (host), set currency (host)
+- **Miscellaneous**: truck ESP, teleport to truck, set currency (host)
+- **Cosmetics**: catalog of every cosmetic with search and rarity filters, unlock the selected cosmetic, add or remove cosmetic tokens of any rarity, unlock or reset the collection, remove the cosmetic box limit, cosmetic boxes ESP, teleport the farthest box (host), spawn a cosmetic box (host)
 - **Settings**: language (English, Russian), menu hotkey, background dimming, ESP colors and text size per group, profiles
 
 Differences from the original:

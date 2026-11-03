@@ -3,14 +3,14 @@
 //! Each tab has two columns of collapsible sections, in the order of the original menu.
 //! Columns are child windows, so their contents lay out independently of each other.
 
-use hudhook::imgui::{ItemHoveredFlags, TreeNodeFlags, Ui};
+use hudhook::imgui::{ItemHoveredFlags, StyleColor, TreeNodeFlags, Ui};
 
 use super::lang::Text;
 use super::{Menu, key_name, save_app_settings};
 use crate::config;
 use crate::game::state::{
-    COSMETIC_RARITIES, Command, GameView, HealthPackKind, ObjectId, UpgradeKind, UsableItem,
-    push_command,
+    COSMETIC_RARITIES, Command, CosmeticInfo, GameView, HealthPackKind, MAX_TOKENS_PER_ADD,
+    ObjectId, UpgradeKind, UsableItem, push_command,
 };
 use crate::settings::{
     self, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes, Language,
@@ -691,12 +691,12 @@ pub(super) fn level(ctx: &mut TabContext<'_>) {
     );
 }
 
-/// "Miscellaneous": truck, cosmetics and currency.
+/// "Miscellaneous": truck and currency.
 pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
         menu,
-        |ctx, menu| {
+        |ctx, _menu| {
             let ui = ctx.ui;
             let view = ctx.view;
             if ctx.section(Text::Truck) {
@@ -705,43 +705,6 @@ pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                 if ctx.wide_button(ctx.t(Text::TeleportTruck), can_teleport) {
                     push_command(Command::TeleportToTruck);
                 }
-            }
-            if ctx.section(Text::Cosmetics) {
-                let (unlock, reset) = ctx.button_pair(
-                    (ctx.t(Text::UnlockAll), true),
-                    (ctx.t(Text::ResetCosmetic), true),
-                );
-                if unlock {
-                    push_command(Command::UnlockAllCosmetics);
-                }
-                if reset {
-                    push_command(Command::ResetCosmetics);
-                }
-                let mut cosmetics = ctx.cheat.cosmetics;
-                ui.checkbox(
-                    ctx.t(Text::RemoveCosmeticLimit),
-                    &mut cosmetics.remove_limit,
-                );
-                ctx.tooltip(Text::EnableBeforeLevel);
-                ui.checkbox(ctx.t(Text::CosmeticBoxesEsp), &mut cosmetics.boxes_esp);
-                ctx.tooltip(Text::DisplayThroughWalls);
-                ctx.cheat.cosmetics = cosmetics;
-                if ctx.wide_button(ctx.t(Text::TeleportFarthestBox), ctx.host_in_game()) {
-                    push_command(Command::TeleportFarthestBox);
-                }
-                ctx.tooltip(Text::AvailableIfHost);
-                ui.text(ctx.t(Text::CosmeticBox));
-                let spawn = ctx.t(Text::Spawn);
-                let names: Vec<String> = RARITIES.iter().map(|r| ctx.t(*r).to_owned()).collect();
-                ctx.combo("###rarity", &mut menu.selected_rarity, &names, spawn);
-                ui.same_line();
-                {
-                    let _disabled = ui.begin_disabled(!ctx.host_in_game());
-                    if ui.button(format!("{spawn}###spawn_box")) {
-                        push_command(Command::SpawnCosmeticBox(menu.selected_rarity));
-                    }
-                }
-                ctx.tooltip(Text::AvailableIfHost);
             }
         },
         |ctx, menu| {
@@ -774,6 +737,241 @@ pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
             ctx.tooltip(Text::AvailableIfHost);
         },
     );
+}
+
+/// Text colors of cosmetic rarities, by rarity index.
+const RARITY_COLORS: [[f32; 4]; COSMETIC_RARITIES] = [
+    [0.85, 0.85, 0.85, 1.0],
+    [0.45, 0.9, 0.45, 1.0],
+    [0.45, 0.65, 1.0, 1.0],
+    [0.9, 0.55, 1.0, 1.0],
+];
+
+/// Catalog filters chosen in the cosmetics tab.
+struct CosmeticFilter {
+    /// Lowercase search text matched against the name and the type; empty matches everything.
+    query: String,
+    /// `0` matches every rarity, otherwise rarity index + 1.
+    rarity: usize,
+    only_locked: bool,
+    show_unfinished: bool,
+}
+
+impl CosmeticFilter {
+    /// Whether a catalog entry is listed.
+    fn matches(&self, info: &CosmeticInfo, unlocked: bool) -> bool {
+        (self.show_unfinished || info.finalized)
+            && (self.rarity == 0 || self.rarity == info.rarity + 1)
+            && !(self.only_locked && unlocked)
+            && (self.query.is_empty()
+                || info.name.to_lowercase().contains(&self.query)
+                || info.type_name.to_lowercase().contains(&self.query))
+    }
+}
+
+/// "Cosmetics": skins, tokens and cosmetic boxes.
+pub(super) fn cosmetics(menu: &mut Menu, ctx: &mut TabContext<'_>) {
+    split(
+        ctx,
+        menu,
+        |ctx, menu| {
+            cosmetic_tokens(ctx, menu);
+            cosmetic_boxes(ctx, menu);
+        },
+        cosmetic_catalog,
+    );
+}
+
+/// Unspent tokens per rarity, adding and removing them.
+fn cosmetic_tokens(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    if !ctx.section(Text::Tokens) {
+        return;
+    }
+    let Some(cosmetics) = &ctx.view.cosmetics else {
+        ui.text_wrapped(ctx.t(Text::CosmeticsNotLoaded));
+        return;
+    };
+    for ((rarity, count), color) in RARITIES.iter().zip(cosmetics.tokens).zip(RARITY_COLORS) {
+        ui.text_colored(color, format!("{}: {count}", ctx.t(*rarity)));
+    }
+    ui.text_wrapped(ctx.t(Text::TokensHint));
+
+    let names: Vec<&str> = RARITIES.iter().map(|rarity| ctx.t(*rarity)).collect();
+    ui.combo_simple_string(ctx.t(Text::Rarity), &mut menu.token_rarity, &names);
+    let max = i32::try_from(MAX_TOKENS_PER_ADD).unwrap_or(i32::MAX);
+    ui.slider(ctx.t(Text::TokenCount), 1, max, &mut menu.token_count);
+    menu.token_count = menu.token_count.clamp(1, max);
+
+    let total: u32 = cosmetics.tokens.iter().sum();
+    let (add, remove) = ctx.button_pair(
+        (ctx.t(Text::AddTokens), true),
+        (ctx.t(Text::RemoveLastToken), total > 0),
+    );
+    if add {
+        push_command(Command::AddCosmeticTokens {
+            rarity: menu.token_rarity,
+            count: u32::try_from(menu.token_count).unwrap_or(1),
+        });
+    }
+    if remove {
+        push_command(Command::RemoveCosmeticToken);
+    }
+}
+
+/// Collection reset, cosmetic box options and spawning.
+fn cosmetic_boxes(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    if !ctx.section(Text::Cosmetics) {
+        return;
+    }
+    let (unlock, reset) = ctx.button_pair(
+        (ctx.t(Text::UnlockAll), true),
+        (ctx.t(Text::ResetCosmetic), true),
+    );
+    if unlock {
+        push_command(Command::UnlockAllCosmetics);
+    }
+    if reset {
+        push_command(Command::ResetCosmetics);
+    }
+    let mut cosmetics = ctx.cheat.cosmetics;
+    ui.checkbox(
+        ctx.t(Text::RemoveCosmeticLimit),
+        &mut cosmetics.remove_limit,
+    );
+    ctx.tooltip(Text::EnableBeforeLevel);
+    ui.checkbox(ctx.t(Text::CosmeticBoxesEsp), &mut cosmetics.boxes_esp);
+    ctx.tooltip(Text::DisplayThroughWalls);
+    ctx.cheat.cosmetics = cosmetics;
+    if ctx.wide_button(ctx.t(Text::TeleportFarthestBox), ctx.host_in_game()) {
+        push_command(Command::TeleportFarthestBox);
+    }
+    ctx.tooltip(Text::AvailableIfHost);
+    ui.text(ctx.t(Text::CosmeticBox));
+    let spawn = ctx.t(Text::Spawn);
+    let names: Vec<String> = RARITIES.iter().map(|r| ctx.t(*r).to_owned()).collect();
+    ctx.combo("###rarity", &mut menu.selected_rarity, &names, spawn);
+    ui.same_line();
+    {
+        let _disabled = ui.begin_disabled(!ctx.host_in_game());
+        if ui.button(format!("{spawn}###spawn_box")) {
+            push_command(Command::SpawnCosmeticBox(menu.selected_rarity));
+        }
+    }
+    ctx.tooltip(Text::AvailableIfHost);
+}
+
+/// Every cosmetic of the game with filters, unlocking the selected one.
+fn cosmetic_catalog(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    if !ctx.section(Text::Skins) {
+        return;
+    }
+    let Some(cosmetics) = &ctx.view.cosmetics else {
+        ui.text_wrapped(ctx.t(Text::CosmeticsNotLoaded));
+        return;
+    };
+    let unlocked_count = cosmetics
+        .unlocked
+        .iter()
+        .filter(|&&unlocked| unlocked)
+        .count();
+    ui.text(format!(
+        "{}: {unlocked_count} / {}",
+        ctx.t(Text::UnlockedCount),
+        cosmetics.catalog.len()
+    ));
+
+    {
+        let _width = ui.push_item_width(-f32::MIN_POSITIVE);
+        ui.input_text("###cosmetic_search", &mut menu.cosmetic_search)
+            .hint(ctx.t(Text::SearchHint))
+            .build();
+        let mut rarities = vec![ctx.t(Text::AllRarities)];
+        rarities.extend(RARITIES.iter().map(|rarity| ctx.t(*rarity)));
+        ui.combo_simple_string(
+            "###cosmetic_rarity",
+            &mut menu.cosmetic_rarity_filter,
+            &rarities,
+        );
+    }
+    ui.checkbox(ctx.t(Text::OnlyLocked), &mut menu.cosmetic_only_locked);
+    ui.checkbox(
+        ctx.t(Text::ShowUnfinished),
+        &mut menu.cosmetic_show_unfinished,
+    );
+    ctx.tooltip(Text::UnfinishedHint);
+
+    let filter = CosmeticFilter {
+        query: menu.cosmetic_search.trim().to_lowercase(),
+        rarity: menu.cosmetic_rarity_filter,
+        only_locked: menu.cosmetic_only_locked,
+        show_unfinished: menu.cosmetic_show_unfinished,
+    };
+    let unlocked = |index: usize| cosmetics.is_unlocked(index);
+    let visible: Vec<usize> = cosmetics
+        .catalog
+        .iter()
+        .enumerate()
+        .filter(|(index, info)| filter.matches(info, unlocked(*index)))
+        .map(|(index, _)| index)
+        .collect();
+    if menu
+        .selected_cosmetic
+        .is_some_and(|selected| !visible.contains(&selected))
+    {
+        menu.selected_cosmetic = None;
+    }
+
+    // The list fills the column, leaving one row for the unlock button.
+    let footer = ui.frame_height_with_spacing();
+    ui.child_window("##cosmetic_list")
+        .size([0.0, -footer])
+        .border(true)
+        .build(|| {
+            for &index in &visible {
+                let Some(info) = cosmetics.catalog.get(index) else {
+                    continue;
+                };
+                let mut label = info.name.clone();
+                if !info.type_name.is_empty() {
+                    label.push_str(&format!(" ({})", info.type_name));
+                }
+                if !info.finalized {
+                    label.push_str(&format!(" [{}]", ctx.t(Text::UnfinishedMark)));
+                }
+                let is_unlocked = unlocked(index);
+                if is_unlocked {
+                    label.push_str(&format!(" - {}", ctx.t(Text::UnlockedMark)));
+                }
+                let color = if is_unlocked {
+                    ui.style_color(StyleColor::TextDisabled)
+                } else {
+                    RARITY_COLORS
+                        .get(info.rarity)
+                        .copied()
+                        .unwrap_or([1.0, 1.0, 1.0, 1.0])
+                };
+                let _color = ui.push_style_color(StyleColor::Text, color);
+                if ui
+                    .selectable_config(format!("{label}###cosmetic{index}"))
+                    .selected(menu.selected_cosmetic == Some(index))
+                    .build()
+                {
+                    menu.selected_cosmetic = Some(index);
+                }
+            }
+        });
+
+    let can_unlock = menu
+        .selected_cosmetic
+        .is_some_and(|selected| !unlocked(selected));
+    if ctx.wide_button(ctx.t(Text::UnlockSelected), can_unlock) {
+        if let Some(selected) = menu.selected_cosmetic {
+            push_command(Command::UnlockCosmetic(selected));
+        }
+    }
 }
 
 /// "Settings": language, hotkey, ESP colors and profiles.
@@ -968,5 +1166,46 @@ fn settings_profiles(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         } else {
             menu.status = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(name: &str, type_name: &str, rarity: usize, finalized: bool) -> CosmeticInfo {
+        CosmeticInfo {
+            name: name.to_owned(),
+            type_name: type_name.to_owned(),
+            rarity,
+            finalized,
+        }
+    }
+
+    #[test]
+    fn cosmetic_filter_applies_every_condition() {
+        let mut filter = CosmeticFilter {
+            query: String::new(),
+            rarity: 0,
+            only_locked: false,
+            show_unfinished: false,
+        };
+        let hat = info("Top Hat", "Hat", 2, true);
+        assert!(filter.matches(&hat, true));
+        assert!(!filter.matches(&info("Draft", "Hat", 0, false), false));
+
+        filter.query = "hat".to_owned();
+        assert!(filter.matches(&hat, false));
+        assert!(!filter.matches(&info("Glasses", "Eyewear", 2, true), false));
+
+        filter.rarity = 3;
+        assert!(filter.matches(&hat, false));
+        filter.rarity = 1;
+        assert!(!filter.matches(&hat, false));
+
+        filter.rarity = 0;
+        filter.only_locked = true;
+        assert!(!filter.matches(&hat, true));
+        assert!(filter.matches(&hat, false));
     }
 }
