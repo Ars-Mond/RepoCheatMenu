@@ -75,9 +75,10 @@ pub(crate) fn run(module: usize) {
 
     log::init(LOG_FILE);
     crate::log_info!(
-        "{} {} loaded",
+        "{} {} loaded, built for REPO {}",
         env!("CARGO_PKG_NAME"),
-        env!("CARGO_PKG_VERSION")
+        env!("CARGO_PKG_VERSION"),
+        crate::repo_version()
     );
 
     match config::create_missing_defaults() {
@@ -119,6 +120,7 @@ fn initialize(module: usize) -> Result<(), StartupError> {
         let _attached = mono::attach_current_thread()?;
         // Engine and game bindings are independent, so both are resolved and every failure is reported together.
         MonoError::collect([game::unity::resolve_all(), game::classes::resolve_all()])?;
+        check_game_version();
         game::player_loop::find()?
     };
     crate::log_info!("game classes and player loop resolved");
@@ -193,4 +195,19 @@ unsafe extern "C" fn hooked_runtime_invoke(
         SCRIPTS_RUNNING.store(true, Ordering::Release);
     }
     result
+}
+
+/// Logs the running game version and warns when it differs from the version in `REPO_VERSION`, since bindings may not match other versions.
+fn check_game_version() {
+    match game::unity::Application::game_version() {
+        Ok(Some(running)) if running.trim_start_matches('v') == crate::repo_version() => {
+            crate::log_info!("game version {running} matches REPO_VERSION");
+        }
+        Ok(Some(running)) => crate::log_warn!(
+            "game version {running} differs from REPO_VERSION {}; some features may not work",
+            crate::repo_version()
+        ),
+        Ok(None) => crate::log_warn!("the game did not report its version"),
+        Err(e) => crate::log_warn!("failed to read the game version: {e}"),
+    }
 }

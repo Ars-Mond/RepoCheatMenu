@@ -202,7 +202,13 @@ impl ImguiRenderLoop for Menu {
         let mut cheat = settings::cheat();
         let before = cheat;
 
-        ui.window("REPO Cheat Menu")
+        // `###menu` keeps the window identity stable while the title text is built at runtime.
+        let title = format!(
+            "REPO Cheat Menu v{} (REPO {})###menu",
+            env!("CARGO_PKG_VERSION"),
+            crate::repo_version()
+        );
+        ui.window(title)
             .size([860.0, 600.0], Condition::FirstUseEver)
             .collapsible(false)
             .build(|| {

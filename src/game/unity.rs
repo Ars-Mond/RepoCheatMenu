@@ -322,6 +322,13 @@ mono_class! {
 }
 
 mono_class! {
+    /// `UnityEngine.Application`.
+    pub(crate) struct Application in application = (c"UnityEngine.CoreModule", c"UnityEngine", c"Application") {
+        method get_version = (c"get_version", Params(0));
+    }
+}
+
+mono_class! {
     /// `UnityEngine.Screen`.
     pub(crate) struct Screen in screen = (c"UnityEngine.CoreModule", c"UnityEngine", c"Screen") {
         method get_width = (c"get_width", Params(0));
@@ -468,6 +475,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         Camera::resolve(),
         CameraEvent::resolve(),
         Screen::resolve(),
+        Application::resolve(),
         Collider::resolve(),
         Physics::resolve(),
         RaycastHitClass::resolve(),
@@ -840,6 +848,22 @@ impl Camera {
     }
 }
 
+impl Application {
+    /// `Application.version`: the version of the running game.
+    pub(crate) fn game_version() -> CallResult<Option<String>> {
+        // SAFETY: attached thread; the getter is static `string ()`.
+        let version = unsafe {
+            call_thunk!(
+                Self::get_version(),
+                "Application.get_version",
+                fn() -> ObjPtr,
+                ()
+            )
+        }?;
+        // SAFETY: the thunk returned null or a live string.
+        Ok(unsafe { crate::mono::read_string(version) })
+    }
+}
 impl Screen {
     /// `(Screen.width, Screen.height)`.
     pub(crate) fn size() -> CallResult<(i32, i32)> {

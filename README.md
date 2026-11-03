@@ -31,7 +31,7 @@ Its output is `target/x86_64-pc-windows-msvc/release-min/version.dll`.
 
 The `Build and release` workflow (`.github/workflows/build.yml`) runs only on version tags, so ordinary commits do not spend GitHub Actions minutes. It can also be started manually from the Actions tab to build the DLL without publishing a release. To publish a release:
 
-1. Set `version` in `Cargo.toml` (for example, `0.2.0`) and commit it to `master`.
+1. Set `version` in `Cargo.toml` (for example, `0.2.0`). If the game was updated, also put the game version the mod was tested with into `REPO_VERSION` (for example, `0.5.0`). Commit both to `master`.
 2. Push a matching tag:
 
    ```bash
@@ -40,6 +40,8 @@ The `Build and release` workflow (`.github/workflows/build.yml`) runs only on ve
    ```
 
 The release is published only if the tag has the form `vMAJOR.MINOR.PATCH`, points to a commit on `master` and matches the `Cargo.toml` version. It contains `version.dll`, the size-optimized `version.min.dll` (rename it to `version.dll` before use) and a SHA-256 checksum for each.
+
+The release is named `RepoCheatMenu vX.Y.Z for REPO vA.B.C` after `Cargo.toml` and `REPO_VERSION`. Its description states the game version and lists the commits since the previous release tag. At startup the mod logs a warning if the running game reports a different version than `REPO_VERSION`; the menu title shows both versions.
 
 ## Installation
 

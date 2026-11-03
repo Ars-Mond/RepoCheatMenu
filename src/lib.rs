@@ -21,6 +21,15 @@ mod settings;
 mod startup;
 mod ui;
 
+/// Contents of the `REPO_VERSION` file: the game version the mod is built and tested for.
+const REPO_VERSION_FILE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/REPO_VERSION"));
+
+/// Game version the mod is built for, e.g. `0.5.0`.
+pub(crate) fn repo_version() -> &'static str {
+    let version = REPO_VERSION_FILE.trim();
+    version.strip_prefix('v').unwrap_or(version)
+}
+
 use std::ffi::c_void;
 
 use hudhook::windows::Win32::Foundation::{HINSTANCE, HMODULE};
@@ -48,4 +57,19 @@ pub unsafe extern "system" fn DllMain(
         std::thread::spawn(move || startup::run(module));
     }
     BOOL(1)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn repo_version_file_holds_a_version() {
+        let version = super::repo_version();
+        assert!(!version.is_empty());
+        assert!(
+            version
+                .split('.')
+                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())),
+            "REPO_VERSION must look like 0.5.0, got {version:?}"
+        );
+    }
 }
