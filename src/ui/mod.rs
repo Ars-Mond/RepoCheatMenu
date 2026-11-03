@@ -52,12 +52,24 @@ const TABS: [(Text, &str); 9] = [
     (Text::TabSettings, "settings"),
 ];
 
+/// A configurable hotkey.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HotkeyTarget {
+    /// Opens and closes the menu.
+    Menu,
+    /// Toggles "freeze extraction".
+    FreezeExtraction,
+}
+
 /// State of the menu window that lives on the render thread.
 pub(crate) struct Menu {
     hotkey_was_down: bool,
     /// Whether Escape was held during the previous poll, so holding it does not close the menu again after reopening.
     escape_was_down: bool,
-    capturing_hotkey: bool,
+    freeze_key_was_down: bool,
+    /// The hotkey that the next key press is assigned to.
+    capturing: Option<HotkeyTarget>,
+    icons: esp::Icons,
     profiles: Vec<String>,
     selected_profile: usize,
     new_profile_name: String,
@@ -93,7 +105,9 @@ impl Menu {
         let mut menu = Self {
             hotkey_was_down: false,
             escape_was_down: false,
-            capturing_hotkey: false,
+            freeze_key_was_down: false,
+            capturing: None,
+            icons: esp::Icons::default(),
             profiles: Vec::new(),
             selected_profile: 0,
             new_profile_name: String::new(),
@@ -149,15 +163,16 @@ impl Menu {
     /// Escape never opens the menu, so in the game it keeps opening the pause menu.
     fn poll_hotkey(&mut self) {
         let app = settings::app();
+        let capturing = self.capturing.is_some();
         let down = input::is_key_down(app.menu_key);
-        let mut toggle = down && !self.hotkey_was_down && !self.capturing_hotkey;
+        let mut toggle = down && !self.hotkey_was_down && !capturing;
         self.hotkey_was_down = down;
 
         let escape = input::is_key_down(VK_ESCAPE);
         // An Escape hotkey already toggles the menu above.
         if escape
             && !self.escape_was_down
-            && !self.capturing_hotkey
+            && !capturing
             && app.close_on_escape
             && app.menu_key != VK_ESCAPE
             && MENU_VISIBLE.load(Ordering::Acquire)
@@ -171,26 +186,61 @@ impl Menu {
         }
     }
 
-    /// While capturing, assigns the first pressed keyboard key as the menu hotkey. Escape cancels.
-    fn poll_hotkey_capture(&mut self) {
-        if !self.capturing_hotkey {
+    /// Toggles "freeze extraction" on a fresh press of its hotkey, for the host only.
+    ///
+    /// The press is ignored while the menu is open and a text field has focus, so typing a letter that happens to be the hotkey does not toggle it.
+    fn poll_freeze_hotkey(&mut self, typing: bool) {
+        let key = settings::app().freeze_extraction_key;
+        let down = key != 0 && input::is_key_down(key);
+        let fresh = down && !self.freeze_key_was_down;
+        self.freeze_key_was_down = down;
+        let typing = typing && MENU_VISIBLE.load(Ordering::Acquire);
+        if !fresh || typing || self.capturing.is_some() || state::view().is_client {
             return;
         }
+        let mut cheat = settings::cheat();
+        cheat.extraction.freeze = !cheat.extraction.freeze;
+        settings::set_cheat(cheat);
+        crate::log_info!("freeze extraction: {}", cheat.extraction.freeze);
+    }
+
+    /// While capturing, assigns the first pressed keyboard key to the captured hotkey. Escape cancels.
+    ///
+    /// The menu and the freeze hotkeys never share a key: assigning the menu key to the freeze hotkey is refused, and the freeze hotkey is cleared when the menu takes its key.
+    fn poll_hotkey_capture(&mut self) {
+        let Some(target) = self.capturing else {
+            return;
+        };
         if input::is_key_down(VK_ESCAPE) {
-            self.capturing_hotkey = false;
+            self.capturing = None;
             // The same press must not also close the menu.
             self.escape_was_down = true;
             return;
         }
-        if let Some(vk) = (VK_FIRST_KEYBOARD..=0xFE).find(|&vk| input::is_key_down(vk)) {
-            let mut app = settings::app();
-            app.menu_key = vk;
-            settings::set_app(app);
-            save_app_settings();
-            self.capturing_hotkey = false;
-            // The key is still held, so the next poll must not treat it as a toggle press.
-            self.hotkey_was_down = true;
+        let mut app = settings::app();
+        let pressed = (VK_FIRST_KEYBOARD..=0xFE)
+            .filter(|&vk| target != HotkeyTarget::FreezeExtraction || vk != app.menu_key)
+            .find(|&vk| input::is_key_down(vk));
+        let Some(vk) = pressed else {
+            return;
+        };
+        match target {
+            HotkeyTarget::Menu => {
+                app.menu_key = vk;
+                if app.freeze_extraction_key == vk {
+                    app.freeze_extraction_key = 0;
+                }
+                // The key is still held, so the next poll must not treat it as a toggle press.
+                self.hotkey_was_down = true;
+            }
+            HotkeyTarget::FreezeExtraction => {
+                app.freeze_extraction_key = vk;
+                self.freeze_key_was_down = true;
+            }
         }
+        settings::set_app(app);
+        save_app_settings();
+        self.capturing = None;
     }
 }
 
@@ -202,7 +252,13 @@ fn save_app_settings() {
 }
 
 impl ImguiRenderLoop for Menu {
-    fn initialize<'a>(&'a mut self, ctx: &mut Context, _render_context: &'a mut dyn RenderContext) {
+    fn initialize<'a>(&'a mut self, ctx: &mut Context, render_context: &'a mut dyn RenderContext) {
+        let rgba = esp::white_rgba(esp::EXTRACTION_ICON_MASK);
+        match render_context.load_texture(&rgba, esp::ICON_MASK_SIZE, esp::ICON_MASK_SIZE) {
+            Ok(texture) => self.icons.extraction = Some(texture),
+            Err(e) => crate::log_warn!("failed to load the extraction icon: {e:?}"),
+        }
+
         ctx.set_ini_filename(None::<PathBuf>);
 
         let io = ctx.io_mut();
@@ -227,18 +283,25 @@ impl ImguiRenderLoop for Menu {
 
     fn before_render<'a>(
         &'a mut self,
-        _ctx: &mut Context,
+        ctx: &mut Context,
         _render_context: &'a mut dyn RenderContext,
     ) {
         self.poll_hotkey_capture();
         self.poll_hotkey();
+        self.poll_freeze_hotkey(ctx.io().want_text_input);
     }
 
     fn render(&mut self, ui: &mut Ui) {
         let app = settings::app();
         let visible = MENU_VISIBLE.load(Ordering::Acquire);
 
-        esp::draw(ui, &state::esp(), &app.esp_colors, &app.esp_text_sizes);
+        esp::draw(
+            ui,
+            &state::esp(),
+            &app.esp_colors,
+            &app.esp_text_sizes,
+            &self.icons,
+        );
         if !visible {
             return;
         }

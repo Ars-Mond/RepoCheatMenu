@@ -310,6 +310,8 @@ pub(crate) enum EspMarker {
     Extraction {
         pos: [f32; 2],
         active: bool,
+        /// The active point cannot complete because "freeze extraction" is on.
+        frozen: bool,
         completed: bool,
     },
     Truck {

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use hudhook::imgui::{ItemHoveredFlags, StyleColor, TreeNodeFlags, Ui};
 
 use super::lang::Text;
-use super::{Menu, key_name, save_app_settings};
+use super::{HotkeyTarget, Menu, key_name, save_app_settings};
 use crate::game::state::{
     BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, GameView,
     HealthPackKind, MAX_TOKENS_PER_ADD, ObjectId, UpgradeKind, UsableItem, push_command,
@@ -578,6 +578,8 @@ pub(super) fn valuables(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                 ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut extraction.esp);
                 ctx.host_checkbox(Text::FreezeExtract, &mut extraction.freeze);
                 ctx.cheat.extraction = extraction;
+                ui.same_line();
+                freeze_hotkey(ctx, menu);
                 let can_activate = view.in_game && view.extraction_active == Some(false);
                 if ctx.wide_button(ctx.t(Text::ActivateNext), can_activate) {
                     push_command(Command::ActivateNextExtraction);
@@ -709,6 +711,34 @@ pub(super) fn level(ctx: &mut TabContext<'_>) {
             }
         },
     );
+}
+
+/// A button with the "freeze extraction" hotkey: a click starts capturing a new key (Escape cancels), and the small button after it removes the hotkey.
+fn freeze_hotkey(ctx: &TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    let key = settings::app().freeze_extraction_key;
+    let label = if menu.capturing == Some(HotkeyTarget::FreezeExtraction) {
+        ctx.t(Text::PressAnyKey).to_owned()
+    } else if key == 0 {
+        ctx.t(Text::NoHotkey).to_owned()
+    } else {
+        key_name(key)
+    };
+    let _disabled = ui.begin_disabled(ctx.view.is_client);
+    if ui.small_button(format!("{label}###freeze_hotkey")) {
+        menu.capturing = Some(HotkeyTarget::FreezeExtraction);
+    }
+    ctx.tooltip(Text::FreezeHotkeyHint);
+    if key != 0 {
+        ui.same_line();
+        if ui.small_button("X###clear_freeze_hotkey") {
+            let mut app = settings::app();
+            app.freeze_extraction_key = 0;
+            settings::set_app(app);
+            save_app_settings();
+        }
+        ctx.tooltip(Text::ClearHotkey);
+    }
 }
 
 /// "Miscellaneous": truck and currency.
@@ -1173,14 +1203,14 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
                 app.language = selected;
             }
         }
-        let hotkey = if menu.capturing_hotkey {
+        let hotkey = if menu.capturing == Some(HotkeyTarget::Menu) {
             ctx.t(Text::PressAnyKey).to_owned()
         } else {
             key_name(app.menu_key)
         };
         let width = ui.calc_item_width();
         if ui.button_with_size(format!("{hotkey}###hotkey"), [width, 0.0]) {
-            menu.capturing_hotkey = true;
+            menu.capturing = Some(HotkeyTarget::Menu);
         }
         ui.same_line();
         ui.text(ctx.t(Text::MenuHotkey));

@@ -1822,7 +1822,7 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
         )?;
     }
     if cheat.extraction.esp {
-        collect_extraction_points(&projector, &mut markers)?;
+        collect_extraction_points(&projector, cheat.extraction.freeze, &mut markers)?;
     }
     if cheat.truck.esp {
         collect_truck(&projector, &mut markers)?;
@@ -2047,8 +2047,10 @@ fn valuable_distance(
     Ok((2.0..=max_distance).contains(&distance).then_some(distance))
 }
 
+/// Collects extraction point markers; `freeze` marks the active point as frozen while "freeze extraction" is on.
 fn collect_extraction_points(
     projector: &Projector,
+    freeze: bool,
     out: &mut Vec<(f32, EspMarker)>,
 ) -> CallResult<()> {
     // SAFETY: the static field address was resolved at startup.
@@ -2076,11 +2078,13 @@ fn collect_extraction_points(
             let Some(pos) = projector.point(world)? else {
                 return Ok(None);
             };
+            let active = point == current;
             Ok(Some((
                 distance,
                 EspMarker::Extraction {
                     pos,
-                    active: point == current,
+                    active,
+                    frozen: active && freeze,
                     // SAFETY: `point` is a live component.
                     completed: unsafe { read(point.current_state()) }
                         == ExtractionState::complete(),

@@ -87,7 +87,7 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
   - Enemies: spawn (host), kill all (host), enemies ignore you (host), no grab time limit (host), ESP mode
   - Players: ESP mode, tumble / kill / revive the selected player (host), switch voice chat between alive and dead
 - **Vision**: better vision, third person, field of view, flashlight intensity and angle, flashlight while crouching, full dead head battery
-- **Valuables**: ESP mode within a distance, no damage (host), set all prices to zero or maximum (host), extraction points ESP, freeze extraction (host), activate the next extraction point, spawn a valuable with a starting price (host)
+- **Valuables**: ESP mode within a distance, no damage (host), set all prices to zero or maximum (host), extraction points ESP (the active point turns yellow while frozen), freeze extraction with an optional hotkey (host), activate the next extraction point, spawn a valuable with a starting price (host)
 - **Items**: full weapon battery (host), laser sight, spawn items (host)
 - **Level**: change the completed levels count (host), skip to the next level (host), map filter (host)
 - **Miscellaneous**: truck ESP, teleport to truck, set currency (host)

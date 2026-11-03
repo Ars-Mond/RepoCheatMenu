@@ -428,6 +428,8 @@ settings_table! {
         darken_background: bool = false,
         /// Escape closes the open menu; it never opens it.
         close_on_escape: bool = true,
+        /// Virtual-key code that toggles "freeze extraction", 1..=254; `0` means no hotkey. Never equal to `menu_key`.
+        freeze_extraction_key: i32 = 0,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
     }
@@ -439,6 +441,11 @@ impl AppSettings {
     pub(crate) fn validated(mut self) -> Self {
         if !(1..=0xFE).contains(&self.menu_key) {
             self.menu_key = DEFAULT_MENU_KEY;
+        }
+        if !(1..=0xFE).contains(&self.freeze_extraction_key)
+            || self.freeze_extraction_key == self.menu_key
+        {
+            self.freeze_extraction_key = 0;
         }
         self.esp_colors = self.esp_colors.clamped();
         self.esp_text_sizes = self.esp_text_sizes.clamped();
@@ -517,6 +524,17 @@ mod tests {
         assert_eq!(sizes.enemies, 32.0);
         assert_eq!(sizes.players, EspTextSizes::DEFAULT.players);
         assert_eq!(sizes.valuables, 8.0);
+    }
+
+    #[test]
+    fn validated_drops_invalid_freeze_hotkey() {
+        let mut app = AppSettings::DEFAULT;
+        app.freeze_extraction_key = 0x46;
+        assert_eq!(app.validated().freeze_extraction_key, 0x46);
+        app.freeze_extraction_key = app.menu_key;
+        assert_eq!(app.validated().freeze_extraction_key, 0);
+        app.freeze_extraction_key = 0x1FF;
+        assert_eq!(app.validated().freeze_extraction_key, 0);
     }
 
     #[test]

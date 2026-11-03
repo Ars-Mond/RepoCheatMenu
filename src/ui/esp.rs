@@ -5,7 +5,7 @@
 use std::ffi::c_char;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hudhook::imgui::{DrawListMut, ImColor32, Ui, sys};
+use hudhook::imgui::{DrawListMut, ImColor32, TextureId, Ui, sys};
 
 use crate::game::state::{EspFrame, EspMarker, MarkerParts, ScreenRect};
 use crate::settings::{EspColors, EspTextSizes};
@@ -31,6 +31,34 @@ const RARITIES: [([f32; 4], &str); 4] = [
     ([0.77, 0.30, 1.0, 1.0], "Ultra rare"),
 ];
 
+/// Color of an active extraction point that "freeze extraction" keeps from completing.
+const FROZEN_EXTRACTION: [f32; 4] = [1.0, 0.85, 0.0, 1.0];
+/// On-screen size of the extraction point icon in pixels.
+const EXTRACTION_ICON_SIZE: f32 = 20.0;
+
+/// Side of the square icon masks in pixels.
+pub(super) const ICON_MASK_SIZE: u32 = 64;
+/// Extraction point icon: the alpha channel of `resources/icons/extraction.svg` rasterized to [`ICON_MASK_SIZE`]² bytes, row by row from the top.
+///
+/// The icon is white, so it is tinted with the marker color when drawn. After editing the SVG, re-rasterize it at the same size and keep only the alpha channel.
+pub(super) const EXTRACTION_ICON_MASK: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/resources/icons/extraction.alpha"
+));
+
+/// Textures of the ESP icons, `None` where loading failed so the marker falls back to plain shapes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Icons {
+    pub(super) extraction: Option<TextureId>,
+}
+
+/// Expands an alpha mask into white RGBA pixels, the format textures are loaded in.
+pub(super) fn white_rgba(mask: &[u8]) -> Vec<u8> {
+    mask.iter()
+        .flat_map(|&alpha| [u8::MAX, u8::MAX, u8::MAX, alpha])
+        .collect()
+}
+
 /// Horizontal placement of a label relative to its anchor.
 #[derive(Clone, Copy)]
 enum Align {
@@ -49,7 +77,13 @@ enum VAlign {
 }
 
 /// Draws all markers of `frame`, scaled from game screen pixels to the ImGui display.
-pub(super) fn draw(ui: &Ui, frame: &EspFrame, colors: &EspColors, sizes: &EspTextSizes) {
+pub(super) fn draw(
+    ui: &Ui,
+    frame: &EspFrame,
+    colors: &EspColors,
+    sizes: &EspTextSizes,
+    icons: &Icons,
+) {
     if frame.markers.is_empty() || frame.screen[0] <= 0.0 || frame.screen[1] <= 0.0 {
         return;
     }
@@ -61,6 +95,7 @@ pub(super) fn draw(ui: &Ui, frame: &EspFrame, colors: &EspColors, sizes: &EspTex
         list: ui.get_background_draw_list(),
         text: TextPainter::new(ui),
         scale,
+        icons,
     };
     for marker in &frame.markers {
         painter.marker(marker, colors, sizes);
@@ -137,6 +172,7 @@ struct Painter<'ui> {
     list: DrawListMut<'ui>,
     text: TextPainter,
     scale: [f32; 2],
+    icons: &'ui Icons,
 }
 
 impl Painter<'_> {
@@ -195,9 +231,12 @@ impl Painter<'_> {
             EspMarker::Extraction {
                 pos,
                 active,
+                frozen,
                 completed,
             } => {
-                let color = if *active {
+                let color = if *frozen {
+                    FROZEN_EXTRACTION
+                } else if *active {
                     colors.extraction_active
                 } else if *completed {
                     GREY
@@ -205,14 +244,19 @@ impl Painter<'_> {
                     colors.extraction_inactive
                 };
                 let center = self.point(*pos);
-                self.list
-                    .add_circle(center, 7.0, BLACK)
-                    .filled(true)
-                    .build();
-                self.list
-                    .add_circle(center, 5.0, color)
-                    .filled(true)
-                    .build();
+                match self.icons.extraction {
+                    Some(texture) => self.icon(texture, center, EXTRACTION_ICON_SIZE, color),
+                    None => {
+                        self.list
+                            .add_circle(center, 7.0, BLACK)
+                            .filled(true)
+                            .build();
+                        self.list
+                            .add_circle(center, 5.0, color)
+                            .filled(true)
+                            .build();
+                    }
+                }
             }
             EspMarker::Truck { pos } => {
                 let [x, y] = self.point(*pos);
@@ -348,6 +392,25 @@ impl Painter<'_> {
         }
     }
 
+    /// A white icon texture of `size` pixels centered on `center`, tinted with `color` over a black outline.
+    fn icon(&self, texture: TextureId, center: [f32; 2], size: f32, color: [f32; 4]) {
+        let half = size / 2.0;
+        let min = [center[0] - half, center[1] - half];
+        let max = [center[0] + half, center[1] + half];
+        // The outline is the icon drawn in black, slightly shifted in four directions, as for labels.
+        for (dx, dy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            self.list
+                .add_image(
+                    texture,
+                    [min[0] + dx, min[1] + dy],
+                    [max[0] + dx, max[1] + dy],
+                )
+                .col(BLACK)
+                .build();
+        }
+        self.list.add_image(texture, min, max).col(color).build();
+    }
+
     /// A vertical bar just right of the screen box `min..max`, filled from the bottom by `ratio` and colored from red to green.
     fn bar(&self, min: [f32; 2], max: [f32; 2], ratio: f32) {
         let x = max[0] + BAR_GAP;
@@ -426,6 +489,22 @@ fn fill_ratio(current: f32, max: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extraction_icon_is_a_square_mask() {
+        let side = usize::try_from(ICON_MASK_SIZE).expect("icon size fits usize");
+        assert_eq!(EXTRACTION_ICON_MASK.len(), side * side);
+        // The icon must not be blank or fully opaque.
+        assert!(EXTRACTION_ICON_MASK.contains(&0) && EXTRACTION_ICON_MASK.contains(&u8::MAX));
+    }
+
+    #[test]
+    fn white_rgba_keeps_alpha() {
+        assert_eq!(
+            white_rgba(&[0, 128]),
+            [255, 255, 255, 0, 255, 255, 255, 128]
+        );
+    }
 
     #[test]
     fn fill_ratio_is_clamped() {
