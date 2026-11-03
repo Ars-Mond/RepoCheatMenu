@@ -4,6 +4,10 @@
 
 An internal menu for **R.E.P.O.** written in Rust with Dear ImGui. It is a port of the RepoHax C++ study project: the Unity/Mono SDK, hooks and menu were rewritten from scratch, while feature logic follows the original code.
 
+| English | Russian |
+|---|---|
+| ![Settings tab of the menu in English](docs/images/menu-settings-en.png) | ![Settings tab of the menu in Russian](docs/images/menu-settings-ru.png) |
+
 > [!IMPORTANT]
 > This is strictly a learning project. It exists to study how Unity games on the Mono runtime work from the inside and how native code can hook into them; it is not meant to give anyone an unfair advantage.
 > The software is provided "as is", without warranty of any kind. The author takes no responsibility for any consequences of its use, including account or game bans, lost progress, crashes, or violations of the game's terms of service.
