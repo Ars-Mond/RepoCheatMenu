@@ -386,6 +386,7 @@ pub(super) fn entities(menu: &mut Menu, ctx: &mut TabContext<'_>) {
             }
             ctx.tooltip(Text::HostOnly);
             let mut enemies = ctx.cheat.enemies;
+            ctx.host_checkbox(Text::NoAggro, &mut enemies.no_aggro);
             ctx.host_checkbox(Text::NoGrabLimit, &mut enemies.no_grab_max_time);
             ctx.esp_mode("###enemy_esp", &mut enemies.esp_mode);
             ctx.cheat.enemies = enemies;

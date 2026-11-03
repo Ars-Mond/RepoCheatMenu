@@ -535,6 +535,9 @@ pub(crate) fn on_post_late_update() {
     }
     state::publish_view(build_view());
 
+    if let Err(error) = apply_no_aggro(&cheat) {
+        report("no aggro", error);
+    }
     if let Err(error) = apply_camera(&cheat) {
         report("camera", error);
     }
@@ -1195,6 +1198,81 @@ fn build_view() -> GameView {
         }
     }
     view
+}
+
+/// Whether [`apply_no_aggro`] added the local player to the current `EnemyDirector.debugNoVision`, so turning the option off removes only its own entry.
+static NO_AGGRO_ADDED: AtomicBool = AtomicBool::new(false);
+
+/// `Add(string)` and `Remove(string)` of `List<string>`, resolved from the first list seen; `None` if either is missing.
+static STRING_LIST_METHODS: OnceLock<Option<(mono::Method, mono::Method)>> = OnceLock::new();
+
+/// Keeps the local player in or out of `EnemyDirector.debugNoVision` according to the "no aggro" option.
+///
+/// The game consults this tester list (filled by the `/noaggro` debug command) in enemy vision, chase start and several enemy-specific attacks, but not in hearing, so noise still draws enemies to investigate.
+/// Vision runs only on the master client, so the entry has an effect only for the host. Every level creates a new director with an empty list, so the entry is added again on each level.
+fn apply_no_aggro(cheat: &CheatSettings) -> CallResult<()> {
+    let enabled = cheat.enemies.no_aggro;
+    if !enabled && !NO_AGGRO_ADDED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    // SAFETY: main thread; the static fields hold null or live objects.
+    let (director, player) = unsafe {
+        (
+            read_static(EnemyDirector::instance()),
+            read_static(PlayerAvatar::instance()),
+        )
+    };
+    let (Some(director), Some(player)) = (director.non_null(), player.non_null()) else {
+        return Ok(());
+    };
+    // SAFETY: both objects are live.
+    let (list, steam_id) = unsafe { (read(director.debug_no_vision()), read(player.steam_id())) };
+    let list = require(list, "EnemyDirector.debugNoVision")?;
+    // The id is assigned once the player registers in the stats manager; until then there is nothing to add.
+    // SAFETY: `steam_id` is null or a live string.
+    let Some(id) = (unsafe { mono::read_string(steam_id) }) else {
+        return Ok(());
+    };
+    // SAFETY: `list` is a live List<string> of null or live strings, read before any managed call can modify it.
+    let listed = unsafe { mono::list_slice::<ObjPtr>(list) }
+        .iter()
+        .any(|&entry| unsafe { mono::read_string(entry) }.as_deref() == Some(id.as_str()));
+    if enabled == listed {
+        if !enabled {
+            NO_AGGRO_ADDED.store(false, Ordering::Relaxed);
+        }
+        return Ok(());
+    }
+
+    let (add, remove) = string_list_methods(list)?;
+    let (method, name) = if enabled {
+        (add, "List<string>.Add")
+    } else {
+        (remove, "List<string>.Remove")
+    };
+    // SAFETY: main thread; both methods take one string, passed as the object pointer.
+    unsafe { method.invoke(list, &mut [steam_id.cast()]) }
+        .map_err(|_| CallError::Exception(name))?;
+    NO_AGGRO_ADDED.store(enabled, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Returns `Add(string)` and `Remove(string)` of the class of `list`.
+///
+/// `List<string>` is a constructed generic that cannot be looked up by name, so its class is taken from a live instance.
+fn string_list_methods(list: ObjPtr) -> CallResult<(mono::Method, mono::Method)> {
+    let methods = STRING_LIST_METHODS.get_or_init(|| {
+        // SAFETY: the caller passes a live List<string>.
+        let class = unsafe { mono::object_class(list, c"List`1") }?;
+        let find = |name| {
+            class
+                .method(name, mono::MethodQuery::Params(1))
+                .inspect_err(|error| crate::log_warn!("{error}"))
+                .ok()
+        };
+        Some((find(c"Add")?, find(c"Remove")?))
+    });
+    methods.ok_or(CallError::Unavailable("List<string>.Add/Remove"))
 }
 
 /// Camera values changed for the current frame, restored before presenting.

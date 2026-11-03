@@ -213,6 +213,8 @@ settings_table! {
     EnemySettings {
         /// Lets players hold enemies indefinitely; host only.
         no_grab_max_time: bool = false,
+        /// Enemies ignore the local player: it is added to the list of players hidden from enemy vision; host only.
+        no_aggro: bool = false,
         esp_mode: EspMode = EspMode::Off,
     }
 }
@@ -327,6 +329,7 @@ impl CheatSettings {
     #[must_use]
     pub(crate) fn without_host_only(mut self) -> Self {
         self.enemies.no_grab_max_time = false;
+        self.enemies.no_aggro = false;
         self.valuables.unbreakable = false;
         self.grab.high_strength = false;
         self.items.inf_battery = false;
@@ -523,9 +526,11 @@ mod tests {
         let mut settings = CheatSettings::DEFAULT;
         settings.grab.high_strength = true;
         settings.items.inf_battery = true;
+        settings.enemies.no_aggro = true;
         settings.health.godmode = true;
         let settings = settings.without_host_only();
         assert!(!settings.grab.high_strength && !settings.items.inf_battery);
+        assert!(!settings.enemies.no_aggro);
         assert!(settings.health.godmode);
     }
 }

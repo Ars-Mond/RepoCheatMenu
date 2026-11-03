@@ -83,7 +83,7 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
   - Upgrades: apply an upgrade lying in the level to yourself, automatic use per upgrade type
   - Health packs: apply a medkit lying in the level to yourself
 - **Entities**
-  - Enemies: spawn (host), kill all (host), no grab time limit (host), ESP mode
+  - Enemies: spawn (host), kill all (host), enemies ignore you (host), no grab time limit (host), ESP mode
   - Players: ESP mode, tumble / kill / revive the selected player (host), switch voice chat between alive and dead
 - **Vision**: better vision, third person, field of view, flashlight intensity and angle, flashlight while crouching, full dead head battery
 - **Valuables**: ESP mode within a distance, no damage (host), set all prices to zero or maximum (host), extraction points ESP, freeze extraction (host), activate the next extraction point, spawn a valuable with a starting price (host)
@@ -98,7 +98,7 @@ Differences from the original:
 - X-ray highlighting uses Unity's built-in `Hidden/Internal-Colored` shader, tinted with the ESP color of each group, instead of the shader from the original asset bundle; enemies can be highlighted too.
 - ESP of enemies, players and valuables has one mode selector: off, text, box, text + box, x-ray, text + x-ray.
 - The map filter overrides the game's level choice only while at least one map is banned.
-- The "blind enemies" option was already disabled in the original menu and was not ported.
+- "Enemies ignore me" uses the game's tester no-aggro list (`EnemyDirector.debugNoVision`) instead of the original disabled option; enemies still react to noise.
 
 ## Checks
 

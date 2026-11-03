@@ -34,6 +34,7 @@ mono_class! {
         field player_transform: Transform = c"playerTransform";
         field player_avatar_visuals: PlayerAvatarVisuals = c"playerAvatarVisuals";
         field voice_chat_fetched: MonoBool = c"voiceChatFetched";
+        field steam_id: ObjPtr = c"steamID";
         static instance: PlayerAvatar = c"instance";
         method player_death = (c"PlayerDeath", ANY);
         method revive = (c"Revive", ANY);
@@ -309,6 +310,7 @@ mono_class! {
         field enemies_difficulty1: ObjPtr = c"enemiesDifficulty1";
         field enemies_difficulty2: ObjPtr = c"enemiesDifficulty2";
         field enemies_difficulty3: ObjPtr = c"enemiesDifficulty3";
+        field debug_no_vision: ObjPtr = c"debugNoVision";
         static instance: EnemyDirector = c"instance";
     }
 }

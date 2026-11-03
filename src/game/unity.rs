@@ -20,6 +20,8 @@ pub(crate) enum CallError {
     Null(&'static str),
     /// The managed method threw an exception.
     Exception(&'static str),
+    /// A managed method could not be found or compiled.
+    Unavailable(&'static str),
 }
 
 impl fmt::Display for CallError {
@@ -27,6 +29,7 @@ impl fmt::Display for CallError {
         match self {
             Self::Null(what) => write!(f, "{what} is null"),
             Self::Exception(method) => write!(f, "{method} threw an exception"),
+            Self::Unavailable(method) => write!(f, "{method} is unavailable"),
         }
     }
 }

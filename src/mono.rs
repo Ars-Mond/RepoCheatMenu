@@ -1005,6 +1005,16 @@ unsafe fn class_of(object: ObjPtr) -> *mut MonoClass {
     unsafe { (api().object_get_class)(object) }
 }
 
+/// Returns the runtime class of a managed object, e.g. a constructed generic such as `List<string>` that cannot be looked up by name; `name` labels it in errors.
+///
+/// # Safety
+///
+/// `object` must be a live managed object.
+pub(crate) unsafe fn object_class(object: ObjPtr, name: &'static CStr) -> Option<Class> {
+    // SAFETY: forwarded from the caller.
+    NonNull::new(unsafe { class_of(object) }).map(|ptr| Class { ptr, name })
+}
+
 /// Returns the elements of a managed array of `T`.
 ///
 /// # Safety

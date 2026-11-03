@@ -90,6 +90,7 @@ texts! {
     Enemies => ("ENEMIES", "ВРАГИ"),
     Spawn => ("Spawn", "Заспавнить"),
     KillAllEnemies => ("Kill all enemies", "Убить всех врагов"),
+    NoAggro => ("Enemies ignore me", "Враги не видят меня"),
     NoGrabLimit => ("No grab time limitation", "Можно держать вечно"),
     DisplayThroughWalls => ("Display through walls", "Отображать через стены"),
 
