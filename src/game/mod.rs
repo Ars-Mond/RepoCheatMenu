@@ -1,4 +1,9 @@
-//! Game-specific code: class bindings and method hooks.
+//! Game-specific code: managed bindings, hooks and the main-thread logic behind the menu.
 
+pub(crate) mod binding;
 pub(crate) mod classes;
 pub(crate) mod hooks;
+pub(crate) mod player_loop;
+pub(crate) mod state;
+pub(crate) mod unity;
+pub(crate) mod world;

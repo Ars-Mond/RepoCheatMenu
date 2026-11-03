@@ -19,8 +19,8 @@
 
 use std::fmt;
 use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use crate::settings::{self, AppSettings, CheatSettings};
 
@@ -176,6 +176,51 @@ pub(crate) fn delete_profile(name: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Files written by [`create_missing_defaults`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CreatedDefaults {
+    pub(crate) app: bool,
+    pub(crate) profile: bool,
+}
+
+/// Creates `repo_cheat_menu.toml` and `configs/default.toml` with default values if they do not exist yet, so users can find and edit them.
+///
+/// Existing files are never overwritten.
+///
+/// # Errors
+///
+/// Returns [`ConfigError`] if a file cannot be created or written.
+pub(crate) fn create_missing_defaults() -> Result<CreatedDefaults, ConfigError> {
+    let app = write_if_missing(PathBuf::from(APP_FILE).as_path(), || {
+        toml::to_string(&AppSettings::DEFAULT)
+    })?;
+    fs::create_dir_all(PROFILES_DIR)?;
+    let profile = write_if_missing(profile_path(DEFAULT_PROFILE)?.as_path(), || {
+        toml::to_string(&CheatSettings::DEFAULT)
+    })?;
+    Ok(CreatedDefaults { app, profile })
+}
+
+/// Writes the text produced by `content` to `path` unless the file already exists. Returns `true` if the file was created.
+///
+/// The file is opened with `create_new`, so an existing file is never truncated, even if it appears between the check and the write.
+fn write_if_missing(
+    path: &Path,
+    content: impl FnOnce() -> Result<String, toml::ser::Error>,
+) -> Result<bool, ConfigError> {
+    let mut file = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    file.write_all(content()?.as_bytes())?;
+    Ok(true)
+}
+
 /// Returns `true` if profile `name` exists.
 pub(crate) fn profile_exists(name: &str) -> bool {
     profile_path(name).is_ok_and(|path| path.is_file())
@@ -206,6 +251,69 @@ pub(crate) fn list_profiles() -> Vec<String> {
 mod tests {
     use super::*;
     use crate::settings::{DEFAULT_MENU_KEY, Language};
+
+    /// A fresh empty directory under the system temp dir, removed on drop.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("repo_cheat_menu_{name}_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("temp dir is writable");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn write_if_missing_creates_file_once() {
+        let dir = TempDir::new("create_once");
+        let path = dir.0.join("app.toml");
+
+        let created = write_if_missing(&path, || toml::to_string(&AppSettings::DEFAULT))
+            .expect("file can be created");
+        assert!(created);
+        let text = fs::read_to_string(&path).expect("file exists");
+        assert_eq!(
+            parse_app(&text).expect("defaults parse"),
+            AppSettings::DEFAULT
+        );
+
+        let created = write_if_missing(&path, || {
+            unreachable!("content is not built for an existing file")
+        })
+        .expect("existing file is not an error");
+        assert!(!created);
+    }
+
+    #[test]
+    fn write_if_missing_keeps_existing_content() {
+        let dir = TempDir::new("keep_existing");
+        let path = dir.0.join("default.toml");
+        fs::write(&path, "[health]\ngodmode = true\n").expect("file can be written");
+
+        let created = write_if_missing(&path, || toml::to_string(&CheatSettings::DEFAULT))
+            .expect("existing file is not an error");
+        assert!(!created);
+        let profile = parse_profile(&fs::read_to_string(&path).expect("file exists"))
+            .expect("profile parses");
+        assert!(profile.health.godmode);
+    }
+
+    #[test]
+    fn default_profile_file_round_trips() {
+        let text = toml::to_string(&CheatSettings::DEFAULT).expect("defaults encode");
+        assert_eq!(
+            parse_profile(&text).expect("defaults parse"),
+            CheatSettings::DEFAULT
+        );
+    }
 
     #[test]
     fn profile_round_trips_through_toml() {

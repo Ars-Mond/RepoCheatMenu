@@ -1,4 +1,4 @@
-//! Shared mod state: feature toggles, app preferences and one-shot requests.
+//! Shared mod settings and flags.
 //!
 //! The UI runs on the render thread and the game hooks run on the Unity main thread.
 //! Settings are small `Copy` structs behind an [`RwLock`]: hooks take a snapshot with [`cheat`], the UI edits a copy and commits it with [`set_cheat`].
@@ -31,89 +31,215 @@ impl Language {
     }
 }
 
-/// `[health]` table of a profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct HealthSettings {
-    pub(crate) godmode: bool,
-}
+/// Declares a profile table: a `Copy` struct with `#[serde(default)]`, a `DEFAULT` constant and a matching `Default` impl.
+macro_rules! settings_table {
+    (
+        $(#[$attr:meta])*
+        $name:ident {
+            $( $(#[$fattr:meta])* $field:ident : $ty:ty = $default:expr, )*
+        }
+    ) => {
+        $(#[$attr])*
+        #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub(crate) struct $name {
+            $( $(#[$fattr])* pub(crate) $field: $ty, )*
+        }
 
-impl HealthSettings {
-    pub(crate) const DEFAULT: Self = Self { godmode: false };
-}
+        impl $name {
+            pub(crate) const DEFAULT: Self = Self { $( $field: $default, )* };
+        }
 
-impl Default for HealthSettings {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
-/// `[movement]` table of a profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct MovementSettings {
-    pub(crate) inf_stamina: bool,
-    /// Walk speed multiplier, 1..=5.
-    pub(crate) walk_mult: i32,
-    /// Sprint speed multiplier, 1..=5.
-    pub(crate) sprint_mult: i32,
-    /// Crouch speed multiplier, 1..=5.
-    pub(crate) crouch_mult: i32,
-    pub(crate) inf_jumps: bool,
-    pub(crate) no_tumble: bool,
-}
-
-impl MovementSettings {
-    pub(crate) const DEFAULT: Self = Self {
-        inf_stamina: false,
-        walk_mult: 1,
-        sprint_mult: 1,
-        crouch_mult: 1,
-        inf_jumps: false,
-        no_tumble: false,
+        impl Default for $name {
+            fn default() -> Self {
+                Self::DEFAULT
+            }
+        }
     };
 }
 
-impl Default for MovementSettings {
-    fn default() -> Self {
-        Self::DEFAULT
+settings_table! {
+    /// `[health]` table of a profile.
+    HealthSettings {
+        godmode: bool = false,
     }
 }
 
-/// `[flashlight]` table of a profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct FlashlightSettings {
-    /// Intensity in tenths of the value computed by the game, 10..=20.
-    pub(crate) intensity: i32,
-    /// Spot angle in degrees, 60..=120.
-    pub(crate) angle: i32,
-    pub(crate) allow_in_crouch: bool,
+settings_table! {
+    /// `[movement]` table of a profile.
+    MovementSettings {
+        inf_stamina: bool = false,
+        /// Walk speed multiplier, 1..=5.
+        walk_mult: i32 = 1,
+        /// Sprint speed multiplier, 1..=5.
+        sprint_mult: i32 = 1,
+        /// Crouch speed multiplier, 1..=5.
+        crouch_mult: i32 = 1,
+        inf_jumps: bool = false,
+        no_tumble: bool = false,
+    }
 }
 
-impl FlashlightSettings {
-    pub(crate) const DEFAULT: Self = Self {
-        intensity: 10,
-        angle: 60,
-        allow_in_crouch: false,
-    };
+settings_table! {
+    /// `[grab]` table of a profile.
+    GrabSettings {
+        /// Raises grab strength; host only.
+        high_strength: bool = false,
+        unlimited_range: bool = false,
+        no_overcharge: bool = false,
+    }
 }
 
-impl Default for FlashlightSettings {
-    fn default() -> Self {
-        Self::DEFAULT
+settings_table! {
+    /// `[upgrades]` table of a profile: automatic use of purchased upgrades, per upgrade type.
+    UpgradeSettings {
+        auto_use: bool = false,
+        rest: bool = false,
+        jump: bool = false,
+        range: bool = false,
+        sprint_speed: bool = false,
+        stamina: bool = false,
+        strength: bool = false,
+        launch: bool = false,
+        wings: bool = false,
+        health: bool = false,
+        players_count: bool = false,
+        climb: bool = false,
+        head_battery: bool = false,
+    }
+}
+
+impl UpgradeSettings {
+    /// Per-type flags in the order of [`crate::game::state::UpgradeKind::ALL`].
+    pub(crate) fn flags_mut(&mut self) -> [&mut bool; 12] {
+        [
+            &mut self.rest,
+            &mut self.jump,
+            &mut self.range,
+            &mut self.sprint_speed,
+            &mut self.stamina,
+            &mut self.strength,
+            &mut self.launch,
+            &mut self.wings,
+            &mut self.health,
+            &mut self.players_count,
+            &mut self.climb,
+            &mut self.head_battery,
+        ]
+    }
+
+    /// Whether upgrade type `index` (see [`UpgradeSettings::flags_mut`]) is used automatically.
+    pub(crate) fn is_auto(mut self, index: usize) -> bool {
+        self.auto_use && self.flags_mut().get(index).is_some_and(|flag| **flag)
+    }
+}
+
+settings_table! {
+    /// `[vision]` table of a profile.
+    VisionSettings {
+        /// Extends the far clip plane and disables post-processing effects.
+        improve: bool = false,
+        /// Minimum field of view in degrees, 60..=140; 60 keeps the game value.
+        fov: i32 = 60,
+        third_person: bool = false,
+        /// Keeps the dead head battery full.
+        head_max_battery: bool = false,
+    }
+}
+
+settings_table! {
+    /// `[flashlight]` table of a profile.
+    FlashlightSettings {
+        /// Intensity in tenths of the value computed by the game, 10..=20.
+        intensity: i32 = 10,
+        /// Spot angle in degrees, 60..=120.
+        angle: i32 = 60,
+        allow_in_crouch: bool = false,
+    }
+}
+
+settings_table! {
+    /// `[enemies]` table of a profile.
+    EnemySettings {
+        /// Lets players hold enemies indefinitely; host only.
+        no_grab_max_time: bool = false,
+        esp: bool = false,
+    }
+}
+
+settings_table! {
+    /// `[players]` table of a profile.
+    PlayerSettings {
+        esp: bool = false,
+        chams: bool = false,
+    }
+}
+
+settings_table! {
+    /// `[valuables]` table of a profile.
+    ValuableSettings {
+        esp: bool = false,
+        /// Maximum ESP distance in meters, 5..=500.
+        esp_distance: i32 = 50,
+        chams: bool = false,
+        /// Valuables take no damage; host only.
+        unbreakable: bool = false,
+    }
+}
+
+settings_table! {
+    /// `[extraction]` table of a profile.
+    ExtractionSettings {
+        esp: bool = false,
+        /// Prevents extraction points from completing; host only.
+        freeze: bool = false,
+    }
+}
+
+settings_table! {
+    /// `[items]` table of a profile.
+    ItemSettings {
+        /// Keeps held weapons fully charged; host only.
+        inf_battery: bool = false,
+        laser: bool = false,
+    }
+}
+
+settings_table! {
+    /// `[truck]` table of a profile.
+    TruckSettings {
+        esp: bool = false,
+    }
+}
+
+settings_table! {
+    /// `[cosmetics]` table of a profile.
+    CosmeticSettings {
+        boxes_esp: bool = false,
+        /// Removes the per-level limit of cosmetic boxes; must be enabled before entering a level.
+        remove_limit: bool = false,
     }
 }
 
 /// Feature toggles saved in profiles.
 ///
 /// Missing tables and keys take their default values, and unknown keys are ignored, so profiles stay readable when features are added or removed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct CheatSettings {
     pub(crate) health: HealthSettings,
     pub(crate) movement: MovementSettings,
+    pub(crate) grab: GrabSettings,
+    pub(crate) upgrades: UpgradeSettings,
+    pub(crate) vision: VisionSettings,
     pub(crate) flashlight: FlashlightSettings,
+    pub(crate) enemies: EnemySettings,
+    pub(crate) players: PlayerSettings,
+    pub(crate) valuables: ValuableSettings,
+    pub(crate) extraction: ExtractionSettings,
+    pub(crate) items: ItemSettings,
+    pub(crate) truck: TruckSettings,
+    pub(crate) cosmetics: CosmeticSettings,
 }
 
 impl CheatSettings {
@@ -121,7 +247,17 @@ impl CheatSettings {
     pub(crate) const DEFAULT: Self = Self {
         health: HealthSettings::DEFAULT,
         movement: MovementSettings::DEFAULT,
+        grab: GrabSettings::DEFAULT,
+        upgrades: UpgradeSettings::DEFAULT,
+        vision: VisionSettings::DEFAULT,
         flashlight: FlashlightSettings::DEFAULT,
+        enemies: EnemySettings::DEFAULT,
+        players: PlayerSettings::DEFAULT,
+        valuables: ValuableSettings::DEFAULT,
+        extraction: ExtractionSettings::DEFAULT,
+        items: ItemSettings::DEFAULT,
+        truck: TruckSettings::DEFAULT,
+        cosmetics: CosmeticSettings::DEFAULT,
     };
 
     /// Clamps numeric values to the ranges offered by the UI, so a hand-edited profile cannot push the game into absurd values.
@@ -134,6 +270,18 @@ impl CheatSettings {
         let flashlight = &mut self.flashlight;
         flashlight.intensity = flashlight.intensity.clamp(10, 20);
         flashlight.angle = flashlight.angle.clamp(60, 120);
+        self.vision.fov = self.vision.fov.clamp(60, 140);
+        self.valuables.esp_distance = self.valuables.esp_distance.clamp(5, 500);
+        self
+    }
+
+    /// Turns off features that only work for the host.
+    #[must_use]
+    pub(crate) fn without_host_only(mut self) -> Self {
+        self.enemies.no_grab_max_time = false;
+        self.valuables.unbreakable = false;
+        self.grab.high_strength = false;
+        self.items.inf_battery = false;
         self
     }
 }
@@ -141,34 +289,59 @@ impl CheatSettings {
 /// `VK_OEM_3`, the `~` key on US layouts.
 pub(crate) const DEFAULT_MENU_KEY: i32 = 0xC0;
 
-/// Preferences that are not part of profiles: stored in the global settings file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct AppSettings {
-    /// Virtual-key code that opens and closes the menu, 1..=254.
-    pub(crate) menu_key: i32,
-    pub(crate) language: Language,
+settings_table! {
+    /// RGBA colors of ESP markers.
+    EspColors {
+        enemies: [f32; 4] = [1.0, 0.0, 0.0, 1.0],
+        players: [f32; 4] = [0.0, 1.0, 0.0, 1.0],
+        valuables: [f32; 4] = [1.0, 1.0, 0.0, 1.0],
+        extraction_active: [f32; 4] = [0.0, 1.0, 0.0, 1.0],
+        extraction_inactive: [f32; 4] = [1.0, 0.0, 0.0, 1.0],
+        truck: [f32; 4] = [0.0, 1.0, 0.0, 1.0],
+    }
 }
 
-impl AppSettings {
-    pub(crate) const DEFAULT: Self = Self {
-        menu_key: DEFAULT_MENU_KEY,
-        language: Language::English,
-    };
-
-    /// Replaces an out-of-range menu key with the default one.
+impl EspColors {
+    /// Clamps every channel to `0.0..=1.0`.
     #[must_use]
-    pub(crate) fn validated(mut self) -> Self {
-        if !(1..=0xFE).contains(&self.menu_key) {
-            self.menu_key = DEFAULT_MENU_KEY;
+    fn clamped(mut self) -> Self {
+        for color in [
+            &mut self.enemies,
+            &mut self.players,
+            &mut self.valuables,
+            &mut self.extraction_active,
+            &mut self.extraction_inactive,
+            &mut self.truck,
+        ] {
+            for channel in color.iter_mut() {
+                *channel = channel.clamp(0.0, 1.0);
+            }
         }
         self
     }
 }
 
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self::DEFAULT
+settings_table! {
+    /// Preferences that are not part of profiles: stored in the global settings file.
+    AppSettings {
+        /// Virtual-key code that opens and closes the menu, 1..=254.
+        menu_key: i32 = DEFAULT_MENU_KEY,
+        language: Language = Language::English,
+        /// Darkens the screen behind the open menu.
+        darken_background: bool = false,
+        esp_colors: EspColors = EspColors::DEFAULT,
+    }
+}
+
+impl AppSettings {
+    /// Replaces invalid values with valid ones.
+    #[must_use]
+    pub(crate) fn validated(mut self) -> Self {
+        if !(1..=0xFE).contains(&self.menu_key) {
+            self.menu_key = DEFAULT_MENU_KEY;
+        }
+        self.esp_colors = self.esp_colors.clamped();
+        self
     }
 }
 
@@ -180,9 +353,6 @@ pub(crate) static MENU_VISIBLE: AtomicBool = AtomicBool::new(false);
 
 /// Set by the render thread when the menu hotkey is pressed; consumed on the window thread, which owns the cursor state.
 pub(crate) static MENU_TOGGLE_REQUESTED: AtomicBool = AtomicBool::new(false);
-
-/// One-shot request to heal the local player, executed on the game thread.
-pub(crate) static HEAL_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// Returns a snapshot of the feature toggles.
 pub(crate) fn cheat() -> CheatSettings {
@@ -199,7 +369,7 @@ pub(crate) fn app() -> AppSettings {
     *APP.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Replaces the app preferences; an invalid menu key falls back to the default.
+/// Replaces the app preferences; invalid values are corrected.
 pub(crate) fn set_app(value: AppSettings) {
     *APP.write().unwrap_or_else(PoisonError::into_inner) = value.validated();
 }
@@ -213,19 +383,46 @@ mod tests {
         let mut settings = CheatSettings::DEFAULT;
         settings.movement.walk_mult = 99;
         settings.flashlight.angle = 0;
+        settings.vision.fov = 1000;
+        settings.valuables.esp_distance = 0;
         let settings = settings.clamped();
         assert_eq!(settings.movement.walk_mult, 5);
         assert_eq!(settings.flashlight.angle, 60);
+        assert_eq!(settings.vision.fov, 140);
+        assert_eq!(settings.valuables.esp_distance, 5);
     }
 
     #[test]
-    fn validated_rejects_out_of_range_key() {
-        let app = AppSettings {
-            menu_key: 999,
-            language: Language::Russian,
-        }
-        .validated();
+    fn validated_fixes_key_and_colors() {
+        let mut app = AppSettings::DEFAULT;
+        app.menu_key = 999;
+        app.language = Language::Russian;
+        app.esp_colors.truck = [2.0, -1.0, 0.5, 1.0];
+        let app = app.validated();
         assert_eq!(app.menu_key, DEFAULT_MENU_KEY);
         assert_eq!(app.language, Language::Russian);
+        assert_eq!(app.esp_colors.truck, [1.0, 0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn upgrade_auto_use_requires_master_switch() {
+        let mut upgrades = UpgradeSettings::DEFAULT;
+        upgrades.jump = true;
+        assert!(!upgrades.is_auto(1));
+        upgrades.auto_use = true;
+        assert!(upgrades.is_auto(1));
+        assert!(!upgrades.is_auto(0));
+        assert!(!upgrades.is_auto(99));
+    }
+
+    #[test]
+    fn host_only_features_are_cleared() {
+        let mut settings = CheatSettings::DEFAULT;
+        settings.grab.high_strength = true;
+        settings.items.inf_battery = true;
+        settings.health.godmode = true;
+        let settings = settings.without_host_only();
+        assert!(!settings.grab.high_strength && !settings.items.inf_battery);
+        assert!(settings.health.godmode);
     }
 }

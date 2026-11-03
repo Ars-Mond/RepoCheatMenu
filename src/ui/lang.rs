@@ -12,6 +12,10 @@ macro_rules! texts {
         }
 
         impl Text {
+            /// Every key, for completeness checks.
+            #[cfg(test)]
+            const ALL: &'static [Text] = &[$( Text::$key, )*];
+
             /// Returns the string in `lang`.
             pub(crate) fn get(self, lang: Language) -> &'static str {
                 match (self, lang) {
@@ -26,8 +30,13 @@ macro_rules! texts {
 }
 
 texts! {
-    TabPlayer => ("Player", "Игрок"),
+    TabStats => ("Stats", "Статы"),
+    TabEntities => ("Entities", "Существа"),
     TabVision => ("Vision", "Зрение"),
+    TabValuables => ("Valuables", "Ценности"),
+    TabItems => ("Items", "Предметы"),
+    TabLevel => ("Level", "Уровень"),
+    TabMisc => ("Miscellaneous", "Разное"),
     TabSettings => ("Settings", "Настройки"),
 
     Health => ("HEALTH", "ЗДОРОВЬЕ"),
@@ -38,6 +47,7 @@ texts! {
 
     Movement => ("MOVEMENT", "ПЕРЕДВИЖЕНИЕ"),
     InfiniteStamina => ("Infinite stamina", "Стамина не кончается"),
+    Default => ("Default", "Обычная"),
     WalkingSpeed => ("Walking speed", "Скорость ходьбы"),
     RunningSpeed => ("Running speed", "Скорость бега"),
     CrouchingSpeed => ("Crouching speed", "Скорость ползания"),
@@ -45,18 +55,127 @@ texts! {
     DontTumble => ("Don't tumble", "Не падать"),
     DontTumbleHint => ("Disable tumbling from external sources", "Отключает падение от внешних источников"),
 
+    Grab => ("GRAB", "ЗАХВАТ"),
+    HighStrength => ("High strength", "Большая сила"),
+    AvailableIfHost => ("Available if you are host", "Доступно, если вы хост"),
+    HostOnly => ("Host only", "Только хост"),
+    UnlimitedRange => ("Unlimited range", "Неограниченная дальность"),
+    NoOvercharge => ("No overcharge", "Нет перегрузки"),
+
+    Powerups => ("POWERUPS", "УЛУЧШЕНИЯ"),
+    AutoApplyUpgrades => ("Automatically apply upgrades", "Автоматически применять улучшения"),
+    ChooseUpgrades => ("Choose upgrades", "Выбрать улучшения"),
+    ManualApplication => ("Manual application", "Ручное применение"),
+    NothingAvailable => ("Nothing available", "Ничего нет"),
+    CrouchRest => ("Crouch rest", "Восст. в приседе"),
+    ExtraJump => ("Extra jump", "Доп. прыжок"),
+    Range => ("Range", "Дальность"),
+    SprintSpeed => ("Sprint speed", "Скорость бега"),
+    Stamina => ("Stamina", "Выносливость"),
+    Strength => ("Strength", "Сила"),
+    Launch => ("Launch", "Запуск"),
+    Wings => ("Wings", "Крылья"),
+    HealthUpgrade => ("Health", "Здоровье"),
+    PlayersCount => ("Players count", "Счётчик игроков"),
+    Climb => ("Climb", "Карабканье"),
+    HeadBattery => ("Head battery", "Заряд головы"),
+    Unknown => ("Unknown", "Неизвестное"),
+
+    HealthPacks => ("HEALTH PACKS", "АПТЕЧКИ"),
+    ApplyAidKit => ("Apply an available aid kit to yourself", "Применить на себя доступную аптечку"),
+    Small => ("Small", "Маленькая"),
+    Medium => ("Medium", "Средняя"),
+    Large => ("Large", "Большая"),
+
+    Enemies => ("ENEMIES", "ВРАГИ"),
+    Spawn => ("Spawn", "Заспавнить"),
+    KillAllEnemies => ("Kill all enemies", "Убить всех врагов"),
+    NoGrabLimit => ("No grab time limitation", "Можно держать вечно"),
+    DisplayThroughWalls => ("Display through walls", "Отображать через стены"),
+
+    Players => ("PLAYERS", "ИГРОКИ"),
+    XrayHighlight => ("X-ray highlight", "Рентген-подсветка"),
+    Tumble => ("Tumble", "Уронить"),
+    Kill => ("Kill", "Убить"),
+    Revive => ("Revive", "Воскресить"),
+    VoiceChat => ("Voice chat", "Голосовой чат"),
+    Alive => ("Alive", "Живых"),
+    Dead => ("Dead", "Мёртвых"),
+
+    View => ("VIEW", "ОБЗОР"),
+    BetterVision => ("Better vision", "Улучшенное зрение"),
+    ThirdPerson => ("Third person", "Третье лицо"),
+    FieldOfView => ("Field of view", "Поле зрения"),
     Flashlight => ("FLASHLIGHT", "ФОНАРИК"),
     LightIntensity => ("Light intensity", "Яркость света"),
     IlluminationAngle => ("Illumination angle", "Угол освещения"),
     WorksWhileCrouching => ("Works while crouching", "Работает в приседе"),
+    DeadHead => ("DEAD HEAD", "МЁРТВАЯ ГОЛОВА"),
+    MaxBatteryHead => ("Max battery", "Полный заряд"),
+
+    Visuals => ("VISUALS", "ВИЗУАЛ"),
+    WithinSelectedDistance => ("Within the selected distance", "В пределах выбранной дистанции"),
+    DisplayDistance => ("Display distance", "Дистанция отображения"),
+    Meters => ("m", "м"),
+    NotAllHighlighted => ("Some objects are not highlighted", "Некоторые предметы не подсвечиваются"),
+    Value => ("VALUE", "ЦЕНА"),
+    NoDamageValuables => ("Valuables don't get damage", "Ценности не получают повреждений"),
+    ChangeValue => ("Change value of all valuables:", "Изменить цену всех ценностей:"),
+    ToZero => ("To zero", "На ноль"),
+    ToMax => ("To max", "На максимальную"),
+    Extraction => ("EXTRACTION POINTS", "ТОЧКИ СБОРА"),
+    FreezeExtract => ("Freeze auto-extract", "Заморозить экстракт"),
+    ActivateNext => ("Activate next", "Активировать следующую точку"),
+    SpawnHeader => ("SPAWN", "СПАВН"),
+    StartingValue => ("Starting value", "Начальная цена"),
+    ValueHint => ("e.g. 1000 (0 = random)", "например 1000 (0 = случайно)"),
+
+    Guns => ("GUNS", "ОРУЖИЕ"),
+    MaxBatteryGun => ("Max battery", "Максимальная батарея"),
+    LaserCrosshair => ("Laser crosshair", "Лазерный прицел"),
 
     General => ("GENERAL", "ОБЩЕЕ"),
+    LevelsCompleted => ("Number of levels completed", "Количество пройденных уровней"),
+    NextLevel => ("Go to next level", "Перейти на следующий уровень"),
+    MapFilter => ("MAP FILTER", "ФИЛЬТР КАРТ"),
+    MapFilterHint => ("Select maps that will not be chosen. Available if you are host", "Выберите карты, которые не будут выпадать. Доступно, если вы хост"),
+
+    Truck => ("TRUCK", "ФУРГОН"),
+    TeleportTruck => ("Teleport to truck", "Телепортироваться в фургон"),
+    Cosmetics => ("COSMETICS", "КОСМЕТИКА"),
+    UnlockAll => ("Unlock all", "Открыть все"),
+    ResetCosmetic => ("Reset collection", "Сбросить коллекцию"),
+    RemoveCosmeticLimit => ("Remove extraction limit", "Снять лимит выноса"),
+    EnableBeforeLevel => ("Enable before entering a level", "Включать до входа в уровень"),
+    CosmeticBoxesEsp => ("Cosmetic boxes ESP", "Подсветка коробок"),
+    TeleportFarthestBox => ("Teleport farthest box", "Телепортировать дальнюю коробку"),
+    CosmeticBox => ("Cosmetic box", "Коробка косметики"),
+    RarityCommon => ("Common", "Обычная"),
+    RarityUncommon => ("Uncommon", "Необычная"),
+    RarityRare => ("Rare", "Редкая"),
+    RarityUltraRare => ("Ultra rare", "Очень редкая"),
+    Currency => ("CURRENCY", "ДЕНЬГИ"),
+    Current => ("Current", "Текущее"),
+    Set => ("Set", "Установить"),
+    CurrencyHint => ("e.g. 99999", "например 99999"),
+
+    SettingsHeader => ("SETTINGS", "НАСТРОЙКИ"),
     Language => ("Language", "Язык"),
     MenuHotkey => ("Open / close menu", "Открыть / закрыть меню"),
     PressAnyKey => ("Press any key...", "Нажмите клавишу..."),
+    DarkenBackground => ("Darken the screen behind the menu", "Затемнять экран позади меню"),
+    EspColors => ("ESP COLORS", "ЦВЕТА ESP"),
+    ColorEnemies => ("Enemies", "Враги"),
+    ColorPlayers => ("Players", "Игроки"),
+    ColorValuables => ("Valuables", "Ценности"),
+    ColorExtractionActive => ("Active extraction point", "Активная точка сдачи"),
+    ColorExtractionInactive => ("Inactive extraction point", "Неактивная точка сдачи"),
+    ColorTruck => ("Truck", "Грузовик"),
+    ResetColors => ("Reset colors", "Сбросить цвета"),
 
     Profile => ("PROFILE", "ПРОФИЛЬ"),
     ProfileName => ("Profile", "Профиль"),
+    SaveAs => ("Save as", "Сохранить как"),
     ProfileNameHint => ("profile name", "имя профиля"),
     Load => ("Load", "Загрузить"),
     Save => ("Save", "Сохранить"),
@@ -75,10 +194,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_language_has_a_translation() {
-        for lang in Language::ALL {
-            assert!(!Text::TabPlayer.get(lang).is_empty());
-            assert!(!Text::Failed.get(lang).is_empty());
+    fn every_key_is_translated() {
+        for &text in Text::ALL {
+            for lang in Language::ALL {
+                assert!(!text.get(lang).is_empty(), "{text:?} is empty in {lang:?}");
+            }
         }
         assert_ne!(
             Text::Godmode.get(Language::English),

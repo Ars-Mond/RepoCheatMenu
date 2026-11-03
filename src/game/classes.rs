@@ -1,138 +1,81 @@
-//! Typed views over game and engine classes.
+//! Typed views over game classes from `Assembly-CSharp`.
 //!
-//! Each class is a `#[repr(transparent)]` wrapper around an object pointer, so it can be passed straight through `extern "C"` hook signatures.
 //! Field offsets, static field addresses and compiled methods are resolved by name at startup through [`resolve_all`], which keeps the bindings working across game updates as long as the names stay the same.
 
-use std::ffi::c_int;
-use std::sync::OnceLock;
+use super::binding::{call_thunk, mono_class};
+use super::unity::{self, CallResult, Camera, GameObject, PhotonView, Transform, Vector3, require};
+use crate::mono::{ANY, MethodQuery::Params, MonoBool, MonoError, ObjPtr};
 
-use crate::mono::{Image, Method, MonoBool, MonoError, ObjPtr};
+const ASM: &std::ffi::CStr = c"Assembly-CSharp";
 
-/// Declares a managed class binding.
-///
-/// Field accessors return raw pointers into the object; reading them is `unsafe` and requires a non-null, live object.
-/// Static field accessors return the address of the static storage.
-/// Method accessors return the compiled [`Method`].
-macro_rules! mono_class {
-    (
-        $(#[$attr:meta])*
-        $vis:vis struct $name:ident in $meta_mod:ident = ($asm:literal, $ns:literal, $cls:literal) {
-            $( field $field:ident : $fty:ty = $fname:literal; )*
-            $( static $sfield:ident : $sty:ty = $sname:literal; )*
-            $( method $method:ident = ($mname:literal, $argc:expr); )*
-        }
-    ) => {
-        mod $meta_mod {
-            #[allow(unused_imports, reason = "not every class uses every import")]
-            use super::*;
-
-            pub(super) struct Meta {
-                $( pub(super) $field: usize, )*
-                $( pub(super) $sfield: usize, )*
-                $( pub(super) $method: Method, )*
-            }
-
-            pub(super) static META: OnceLock<Meta> = OnceLock::new();
-        }
-
-        $(#[$attr])*
-        #[repr(transparent)]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        $vis struct $name(pub(crate) ObjPtr);
-
-        #[allow(dead_code, reason = "bindings expose more members than the ported features use so far")]
-        impl $name {
-            /// Resolves offsets and methods of this class.
-            ///
-            /// # Errors
-            ///
-            /// Returns [`MonoError`] if the assembly, class or any member is missing.
-            pub(crate) fn resolve() -> Result<(), MonoError> {
-                let class = Image::find($asm)?.class($ns, $cls)?;
-                let meta = $meta_mod::Meta {
-                    $( $field: class.field_offset($fname)?, )*
-                    $( $sfield: class.static_field_address($sname)?, )*
-                    $( $method: class.method($mname, $argc)?, )*
-                };
-                // A second resolve yields identical metadata, so keeping the first one is fine.
-                let _ = $meta_mod::META.set(meta);
-                Ok(())
-            }
-
-            fn meta() -> &'static $meta_mod::Meta {
-                $meta_mod::META.get().expect("classes are resolved before any hook or UI code reads them")
-            }
-
-            /// Returns `Some(self)` if the wrapped pointer is not null.
-            pub(crate) fn non_null(self) -> Option<Self> {
-                (!self.0.is_null()).then_some(self)
-            }
-
-            $(
-                #[doc = concat!("Pointer to the `", stringify!($fname), "` field.")]
-                pub(crate) fn $field(self) -> *mut $fty {
-                    self.0.cast::<u8>().wrapping_add(Self::meta().$field).cast()
-                }
-            )*
-
-            $(
-                #[doc = concat!("Address of the static `", stringify!($sname), "` field.")]
-                pub(crate) fn $sfield() -> *mut $sty {
-                    (Self::meta().$sfield as *mut u8).cast()
-                }
-            )*
-
-            $(
-                #[doc = concat!("The compiled `", stringify!($mname), "` method.")]
-                pub(crate) fn $method() -> Method {
-                    Self::meta().$method
-                }
-            )*
-        }
-    };
+mono_class! {
+    /// `PrefabRef`: a lazily loaded prefab reference.
+    pub(crate) struct PrefabRef in prefab_ref = (ASM, c"", c"PrefabRef") {
+        field prefab_name: ObjPtr = c"prefabName";
+        field resource_path: ObjPtr = c"resourcePath";
+        method get_prefab = (c"get_Prefab", Params(0));
+    }
 }
-
-/// Matches any overload when passed as a parameter count.
-const ANY: c_int = -1;
 
 mono_class! {
     /// `PlayerAvatar`: the root component of every player, local or remote.
-    pub(crate) struct PlayerAvatar in player_avatar = (c"Assembly-CSharp", c"", c"PlayerAvatar") {
+    pub(crate) struct PlayerAvatar in player_avatar = (ASM, c"", c"PlayerAvatar") {
         field player_health: PlayerHealth = c"playerHealth";
         field is_local: MonoBool = c"isLocal";
+        field dead_set: MonoBool = c"deadSet";
+        field player_death_head: PlayerDeathHead = c"playerDeathHead";
+        field phys_grabber: PhysGrabber = c"physGrabber";
+        field voice_chat: PlayerVoiceChat = c"voiceChat";
+        field tumble: PlayerTumble = c"tumble";
         field is_crouching: MonoBool = c"isCrouching";
+        field is_disabled: MonoBool = c"isDisabled";
+        field spectate_point: Transform = c"spectatePoint";
+        field map_tool_controller: MapToolController = c"mapToolController";
+        field player_transform: Transform = c"playerTransform";
+        field player_avatar_visuals: PlayerAvatarVisuals = c"playerAvatarVisuals";
+        field voice_chat_fetched: MonoBool = c"voiceChatFetched";
         static instance: PlayerAvatar = c"instance";
         method player_death = (c"PlayerDeath", ANY);
+        method revive = (c"Revive", ANY);
     }
 }
 
 mono_class! {
     /// `PlayerHealth`: health state of a player.
-    pub(crate) struct PlayerHealth in player_health = (c"Assembly-CSharp", c"", c"PlayerHealth") {
+    pub(crate) struct PlayerHealth in player_health = (ASM, c"", c"PlayerHealth") {
         field health: i32 = c"health";
         field max_health: i32 = c"maxHealth";
+        field renderers: ObjPtr = c"renderers";
         method hurt = (c"Hurt", ANY);
         method heal_other = (c"HealOther", ANY);
     }
 }
 
 mono_class! {
+    /// `PlayerVoiceChat`.
+    pub(crate) struct PlayerVoiceChat in player_voice_chat = (ASM, c"", c"PlayerVoiceChat") {
+        field in_lobby_mixer: MonoBool = c"inLobbyMixer";
+        method toggle_mixer = (c"ToggleMixer", ANY);
+    }
+}
+
+mono_class! {
     /// `PlayerController`: movement and stamina of the local player.
-    pub(crate) struct PlayerController in player_controller = (c"Assembly-CSharp", c"", c"PlayerController") {
+    pub(crate) struct PlayerController in player_controller = (ASM, c"", c"PlayerController") {
         field energy_current: f32 = c"EnergyCurrent";
         field energy_start: f32 = c"EnergyStart";
         field move_speed: f32 = c"MoveSpeed";
         field sprint_speed: f32 = c"SprintSpeed";
         field crouch_speed: f32 = c"CrouchSpeed";
         field jump_extra: i32 = c"JumpExtra";
-        method fixed_update = (c"FixedUpdate", 0);
-        method update = (c"Update", 0);
+        method fixed_update = (c"FixedUpdate", Params(0));
+        method update = (c"Update", Params(0));
     }
 }
 
 mono_class! {
     /// `PlayerTumble`: ragdoll ("tumble") state of a player.
-    pub(crate) struct PlayerTumble in player_tumble = (c"Assembly-CSharp", c"", c"PlayerTumble") {
+    pub(crate) struct PlayerTumble in player_tumble = (ASM, c"", c"PlayerTumble") {
         field player_avatar: PlayerAvatar = c"playerAvatar";
         method tumble_request = (c"TumbleRequest", ANY);
     }
@@ -140,19 +83,400 @@ mono_class! {
 
 mono_class! {
     /// `FlashlightController`: the head flashlight of a player.
-    pub(crate) struct FlashlightController in flashlight_controller = (c"Assembly-CSharp", c"", c"FlashlightController") {
-        field spotlight: Light = c"spotlight";
-        method update = (c"Update", 0);
+    pub(crate) struct FlashlightController in flashlight_controller = (ASM, c"", c"FlashlightController") {
+        field spotlight: unity::Light = c"spotlight";
+        method update = (c"Update", Params(0));
     }
 }
 
 mono_class! {
-    /// `UnityEngine.Light`.
-    pub(crate) struct Light in light = (c"UnityEngine.CoreModule", c"UnityEngine", c"Light") {
-        method get_intensity = (c"get_intensity", 0);
-        method set_intensity = (c"set_intensity", 1);
-        method get_spot_angle = (c"get_spotAngle", 0);
-        method set_spot_angle = (c"set_spotAngle", 1);
+    /// `ItemToggle`: the "use" switch of an item.
+    pub(crate) struct ItemToggle in item_toggle = (ASM, c"", c"ItemToggle") {
+        field toggle_state: MonoBool = c"toggleState";
+        field photon_view: PhotonView = c"photonView";
+        method toggle_item = (c"ToggleItem", ANY);
+    }
+}
+
+mono_class! {
+    /// `ItemAttributes`.
+    pub(crate) struct ItemAttributes in item_attributes = (ASM, c"", c"ItemAttributes") {
+        field item_asset_name: ObjPtr = c"itemAssetName";
+    }
+}
+
+mono_class! {
+    /// `ItemUpgrade`: a purchasable player upgrade.
+    pub(crate) struct ItemUpgrade in item_upgrade = (ASM, c"", c"ItemUpgrade") {
+        field item_toggle: ItemToggle = c"itemToggle";
+        field item_attributes: ItemAttributes = c"itemAttributes";
+        field photon_view: PhotonView = c"photonView";
+        method update = (c"Update", Params(0));
+    }
+}
+
+mono_class! {
+    /// `ItemHealthPack`: a medkit.
+    pub(crate) struct ItemHealthPack in item_health_pack = (ASM, c"", c"ItemHealthPack") {
+        field item_toggle: ItemToggle = c"itemToggle";
+        field photon_view: PhotonView = c"photonView";
+        field item_attributes: ItemAttributes = c"itemAttributes";
+        method update = (c"Update", Params(0));
+    }
+}
+
+mono_class! {
+    /// `SemiFunc`: static helpers of the game.
+    pub(crate) struct SemiFunc in semi_func = (ASM, c"", c"SemiFunc") {
+        method main_camera = (c"MainCamera", Params(0));
+        method is_master_client_or_singleplayer = (c"IsMasterClientOrSingleplayer", Params(0));
+        method is_multiplayer = (c"IsMultiplayer", Params(0));
+        method is_master_client = (c"IsMasterClient", Params(0));
+        method photon_view_id_player_avatar_local = (c"PhotonViewIDPlayerAvatarLocal", Params(0));
+        method layer_mask_get_vision_obstruct = (c"LayerMaskGetVisionObstruct", Params(0));
+        method player_get_name = (c"PlayerGetName", Params(1));
+    }
+}
+
+mono_class! {
+    /// `PhysGrabObject`: a physics object that players can grab.
+    pub(crate) struct PhysGrabObject in phys_grab_object = (ASM, c"", c"PhysGrabObject") {
+        field grabbed_local: MonoBool = c"grabbedLocal";
+        field center_point: Vector3 = c"centerPoint";
+        field bounding_box: Vector3 = c"boundingBox";
+        field mid_point: Vector3 = c"midPoint";
+        field impact_detector: PhysGrabObjectImpactDetector = c"impactDetector";
+        method physics_grabbing_manipulation = (c"PhysicsGrabbingManipulation", Params(0));
+    }
+}
+
+mono_class! {
+    /// `PhysGrabber`: the grab beam of a player.
+    pub(crate) struct PhysGrabber in phys_grabber = (ASM, c"", c"PhysGrabber") {
+        field grab_range: f32 = c"grabRange";
+        field grab_strength: f32 = c"grabStrength";
+        method phys_grab_logic = (c"PhysGrabLogic", Params(0));
+        method ray_check = (c"RayCheck", Params(1));
+        method phys_grab_over_charge = (c"PhysGrabOverCharge", ANY);
+    }
+}
+
+mono_class! {
+    /// `LevelValuables`: valuable prefab lists of a level preset, grouped by size.
+    pub(crate) struct LevelValuables in level_valuables = (ASM, c"", c"LevelValuables") {
+        field tiny: ObjPtr = c"tiny";
+        field small: ObjPtr = c"small";
+        field medium: ObjPtr = c"medium";
+        field big: ObjPtr = c"big";
+        field wide: ObjPtr = c"wide";
+        field tall: ObjPtr = c"tall";
+        field very_tall: ObjPtr = c"veryTall";
+    }
+}
+
+mono_class! {
+    /// `Level`: level description.
+    pub(crate) struct Level in level = (ASM, c"", c"Level") {
+        field narrative_name: ObjPtr = c"NarrativeName";
+        field valuable_presets: ObjPtr = c"ValuablePresets";
+    }
+}
+
+mono_class! {
+    /// `RunManager`: state of the current run.
+    pub(crate) struct RunManager in run_manager = (ASM, c"", c"RunManager") {
+        field levels: ObjPtr = c"levels";
+        field level_current: Level = c"levelCurrent";
+        field level_main_menu: Level = c"levelMainMenu";
+        field level_lobby_menu: Level = c"levelLobbyMenu";
+        field previous_run_level: Level = c"previousRunLevel";
+        field levels_completed: i32 = c"levelsCompleted";
+        field level_is_shop: MonoBool = c"levelIsShop";
+        static instance: RunManager = c"instance";
+        method change_level = (c"ChangeLevel", ANY);
+        method set_run_level = (c"SetRunLevel", Params(0));
+    }
+}
+
+mono_class! {
+    /// `GameDirector`.
+    pub(crate) struct GameDirector in game_director = (ASM, c"", c"GameDirector") {
+        field main_camera: Camera = c"MainCamera";
+        field current_state: i32 = c"currentState";
+        field player_list: ObjPtr = c"PlayerList";
+        static instance: GameDirector = c"instance";
+    }
+}
+
+mono_class! {
+    /// `GameDirector/gameState`.
+    pub(crate) struct GameState in game_state = (ASM, c"", c"GameDirector/gameState") {
+        literal main = c"Main";
+    }
+}
+
+mono_class! {
+    /// `SpectateCamera`: camera of a dead player.
+    pub(crate) struct SpectateCamera in spectate_camera = (ASM, c"", c"SpectateCamera") {
+        field head_energy: f32 = c"headEnergy";
+        field head_energy_enough: MonoBool = c"headEnergyEnough";
+        static instance: SpectateCamera = c"instance";
+        method head_energy_logic = (c"HeadEnergyLogic", Params(0));
+    }
+}
+
+mono_class! {
+    /// `PlayerHealthGrab`.
+    pub(crate) struct PlayerHealthGrab in player_health_grab = (ASM, c"", c"PlayerHealthGrab") {}
+}
+
+mono_class! {
+    /// `PlayerAvatarVisuals`: the rendered model of a player.
+    pub(crate) struct PlayerAvatarVisuals in player_avatar_visuals = (ASM, c"", c"PlayerAvatarVisuals") {
+        field player_avatar: PlayerAvatar = c"playerAvatar";
+        field is_menu_avatar: MonoBool = c"isMenuAvatar";
+        field head_side_transform: Transform = c"headSideTransform";
+        field leg_twist_transform: Transform = c"legTwistTransform";
+        field show_self_override_timer: f32 = c"showSelfOverrideTimer";
+        method update = (c"Update", Params(0));
+    }
+}
+
+mono_class! {
+    /// `MapToolController`.
+    pub(crate) struct MapToolController in map_tool_controller = (ASM, c"", c"MapToolController") {
+        field active: MonoBool = c"Active";
+    }
+}
+
+mono_class! {
+    /// `EnemyRigidbody`.
+    pub(crate) struct EnemyRigidbody in enemy_rigidbody = (ASM, c"", c"EnemyRigidbody") {
+        field phys_grab_object: PhysGrabObject = c"physGrabObject";
+        field grab_shake_release_timer: f32 = c"grabShakeReleaseTimer";
+        field grab_time_current: f32 = c"grabTimeCurrent";
+        method fixed_update = (c"FixedUpdate", Params(0));
+    }
+}
+
+mono_class! {
+    /// `EnemyHealth`.
+    pub(crate) struct EnemyHealth in enemy_health = (ASM, c"", c"EnemyHealth") {
+        field health_current: i32 = c"healthCurrent";
+        field health: i32 = c"health";
+    }
+}
+
+mono_class! {
+    /// `EnemyState`.
+    pub(crate) struct EnemyState in enemy_state = (ASM, c"", c"EnemyState") {
+        literal despawn = c"Despawn";
+    }
+}
+
+mono_class! {
+    /// `Enemy`.
+    pub(crate) struct Enemy in enemy = (ASM, c"", c"Enemy") {
+        field rigidbody: EnemyRigidbody = c"Rigidbody";
+        field center_transform: Transform = c"CenterTransform";
+        field health: EnemyHealth = c"Health";
+        field current_state: i32 = c"CurrentState";
+        field enemy_parent: EnemyParent = c"EnemyParent";
+    }
+}
+
+mono_class! {
+    /// `EnemyParent`: spawn wrapper of an enemy.
+    pub(crate) struct EnemyParent in enemy_parent = (ASM, c"", c"EnemyParent") {
+        field enemy: Enemy = c"Enemy";
+        field spawned: MonoBool = c"Spawned";
+        field enemy_name: ObjPtr = c"enemyName";
+        method despawn = (c"Despawn", Params(0));
+    }
+}
+
+mono_class! {
+    /// `EnemySetup`: a spawnable enemy group.
+    pub(crate) struct EnemySetup in enemy_setup = (ASM, c"", c"EnemySetup") {
+        field spawn_objects: ObjPtr = c"spawnObjects";
+    }
+}
+
+mono_class! {
+    /// `EnemyDirector`.
+    pub(crate) struct EnemyDirector in enemy_director = (ASM, c"", c"EnemyDirector") {
+        field enemies_spawned: ObjPtr = c"enemiesSpawned";
+        field enemies_difficulty1: ObjPtr = c"enemiesDifficulty1";
+        field enemies_difficulty2: ObjPtr = c"enemiesDifficulty2";
+        field enemies_difficulty3: ObjPtr = c"enemiesDifficulty3";
+        static instance: EnemyDirector = c"instance";
+    }
+}
+
+mono_class! {
+    /// `LevelGenerator`.
+    pub(crate) struct LevelGenerator in level_generator = (ASM, c"", c"LevelGenerator") {
+        field level_path_points: ObjPtr = c"LevelPathPoints";
+        field level: Level = c"Level";
+        static instance: LevelGenerator = c"Instance";
+        method enemy_spawn = (c"EnemySpawn", ANY);
+    }
+}
+
+mono_class! {
+    /// `EnemySlowMouth` (the "Spewer").
+    pub(crate) struct EnemySlowMouth in enemy_slow_mouth = (ASM, c"", c"EnemySlowMouth") {
+        field attached_timer: f32 = c"attachedTimer";
+    }
+}
+
+mono_class! {
+    /// `MenuManager`.
+    pub(crate) struct MenuManager in menu_manager = (ASM, c"", c"MenuManager") {
+        field current_menu_page: ObjPtr = c"currentMenuPage";
+        static instance: MenuManager = c"instance";
+    }
+}
+
+mono_class! {
+    /// `PhysGrabObjectImpactDetector`: damage handling of grabbable objects.
+    pub(crate) struct PhysGrabObjectImpactDetector in impact_detector = (ASM, c"", c"PhysGrabObjectImpactDetector") {
+        field is_valuable: MonoBool = c"isValuable";
+        field photon_view: PhotonView = c"photonView";
+        method break_object = (c"Break", ANY);
+        method destroy_object = (c"DestroyObject", ANY);
+        method heal_logic = (c"HealLogic", ANY);
+    }
+}
+
+mono_class! {
+    /// `ItemBattery`.
+    pub(crate) struct ItemBattery in item_battery = (ASM, c"", c"ItemBattery") {
+        field battery_life: f32 = c"batteryLife";
+        field phys_grab_object: PhysGrabObject = c"physGrabObject";
+        method update = (c"Update", Params(0));
+    }
+}
+
+mono_class! {
+    /// `ValuableObject`.
+    pub(crate) struct ValuableObject in valuable_object = (ASM, c"", c"ValuableObject") {
+        field phys_grab_object: PhysGrabObject = c"physGrabObject";
+        field dollar_value_current: f32 = c"dollarValueCurrent";
+        field dollar_value_override: i32 = c"dollarValueOverride";
+    }
+}
+
+mono_class! {
+    /// `ValuableDirector/CosmeticWorldObjectSetup`.
+    pub(crate) struct CosmeticWorldObjectSetup in cosmetic_setup = (ASM, c"", c"ValuableDirector/CosmeticWorldObjectSetup") {
+        field prefab: PrefabRef = c"prefab";
+    }
+}
+
+mono_class! {
+    /// `ValuableDirector`.
+    pub(crate) struct ValuableDirector in valuable_director = (ASM, c"", c"ValuableDirector") {
+        field valuable_list: ObjPtr = c"valuableList";
+        field cosmetic_world_object_setups: ObjPtr = c"cosmeticWorldObjectSetups";
+        field cosmetic_world_objects_level_loops_max: i32 = c"cosmeticWorldObjectsLevelLoopsMax";
+        static instance: ValuableDirector = c"instance";
+        method cosmetic_loops_clamped_get = (c"CosmeticWorldObjectLevelLoopsClampedGet", Params(0));
+    }
+}
+
+mono_class! {
+    /// `ItemGun`.
+    pub(crate) struct ItemGun in item_gun = (ASM, c"", c"ItemGun") {
+        field phys_grab_object: PhysGrabObject = c"physGrabObject";
+        field gun_muzzle: Transform = c"gunMuzzle";
+        field gun_range: f32 = c"gunRange";
+        method update = (c"Update", Params(0));
+    }
+}
+
+mono_class! {
+    /// `Item`: a shop item description.
+    pub(crate) struct Item in item = (ASM, c"", c"Item") {
+        field prefab: PrefabRef = c"prefab";
+    }
+}
+
+mono_class! {
+    /// `StatsManager`.
+    pub(crate) struct StatsManager in stats_manager = (ASM, c"", c"StatsManager") {
+        field item_dictionary: ObjPtr = c"itemDictionary";
+        static instance: StatsManager = c"instance";
+        method get_run_stat_currency = (c"GetRunStatCurrency", Params(0));
+    }
+}
+
+mono_class! {
+    /// `PunManager`.
+    pub(crate) struct PunManager in pun_manager = (ASM, c"", c"PunManager") {
+        static instance: PunManager = c"instance";
+        method set_run_stat_set = (c"SetRunStatSet", Params(2));
+    }
+}
+
+mono_class! {
+    /// `ExtractionPoint`.
+    pub(crate) struct ExtractionPoint in extraction_point = (ASM, c"", c"ExtractionPoint") {
+        field is_locked: MonoBool = c"isLocked";
+        field current_state: i32 = c"currentState";
+        method state_set = (c"StateSet", Params(1));
+        method on_click = (c"OnClick", Params(0));
+    }
+}
+
+mono_class! {
+    /// `ExtractionPoint/State`.
+    pub(crate) struct ExtractionState in extraction_state = (ASM, c"", c"ExtractionPoint/State") {
+        literal complete = c"Complete";
+        literal idle = c"Idle";
+        literal success = c"Success";
+    }
+}
+
+mono_class! {
+    /// `CosmeticWorldObject`: a cosmetic box in the level.
+    pub(crate) struct CosmeticWorldObject in cosmetic_world_object = (ASM, c"", c"CosmeticWorldObject") {
+        field rarity: i32 = c"rarity";
+    }
+}
+
+mono_class! {
+    /// `RoundDirector`.
+    pub(crate) struct RoundDirector in round_director = (ASM, c"", c"RoundDirector") {
+        field extraction_point_active: MonoBool = c"extractionPointActive";
+        field extraction_point_current: ExtractionPoint = c"extractionPointCurrent";
+        field extraction_point_list: ObjPtr = c"extractionPointList";
+        field cosmetic_world_objects: ObjPtr = c"cosmeticWorldObjects";
+        static instance: RoundDirector = c"instance";
+    }
+}
+
+mono_class! {
+    /// `TruckSafetySpawnPoint`.
+    pub(crate) struct TruckSafetySpawnPoint in truck_safety_spawn_point = (ASM, c"", c"TruckSafetySpawnPoint") {
+        static instance: TruckSafetySpawnPoint = c"instance";
+    }
+}
+
+mono_class! {
+    /// `PlayerDeathHead`: the head left by a dead player.
+    pub(crate) struct PlayerDeathHead in player_death_head = (ASM, c"", c"PlayerDeathHead") {
+        field colliders: ObjPtr = c"colliders";
+        field mesh_renderers: ObjPtr = c"meshRenderers";
+    }
+}
+
+mono_class! {
+    /// `MetaManager`: cosmetics collection.
+    pub(crate) struct MetaManager in meta_manager = (ASM, c"", c"MetaManager") {
+        static instance: MetaManager = c"instance";
+        method cosmetic_unlock_all = (c"CosmeticUnlockAll", Params(0));
+        method reset = (c"Reset", Params(0));
     }
 }
 
@@ -162,13 +486,183 @@ mono_class! {
 ///
 /// # Errors
 ///
-/// Returns the first [`MonoError`] encountered.
+/// Returns every failed binding at once (see [`MonoError::collect`]), so a single launch reports all names that changed in the game.
 pub(crate) fn resolve_all() -> Result<(), MonoError> {
-    PlayerAvatar::resolve()?;
-    PlayerHealth::resolve()?;
-    PlayerController::resolve()?;
-    PlayerTumble::resolve()?;
-    FlashlightController::resolve()?;
-    Light::resolve()?;
-    Ok(())
+    MonoError::collect([
+        PrefabRef::resolve(),
+        PlayerAvatar::resolve(),
+        PlayerHealth::resolve(),
+        PlayerVoiceChat::resolve(),
+        PlayerController::resolve(),
+        PlayerTumble::resolve(),
+        FlashlightController::resolve(),
+        ItemToggle::resolve(),
+        ItemAttributes::resolve(),
+        ItemUpgrade::resolve(),
+        ItemHealthPack::resolve(),
+        SemiFunc::resolve(),
+        PhysGrabObject::resolve(),
+        PhysGrabber::resolve(),
+        LevelValuables::resolve(),
+        Level::resolve(),
+        RunManager::resolve(),
+        GameDirector::resolve(),
+        GameState::resolve(),
+        SpectateCamera::resolve(),
+        PlayerHealthGrab::resolve(),
+        PlayerAvatarVisuals::resolve(),
+        MapToolController::resolve(),
+        EnemyRigidbody::resolve(),
+        EnemyHealth::resolve(),
+        EnemyState::resolve(),
+        Enemy::resolve(),
+        EnemyParent::resolve(),
+        EnemySetup::resolve(),
+        EnemyDirector::resolve(),
+        LevelGenerator::resolve(),
+        EnemySlowMouth::resolve(),
+        MenuManager::resolve(),
+        PhysGrabObjectImpactDetector::resolve(),
+        ItemBattery::resolve(),
+        ValuableObject::resolve(),
+        CosmeticWorldObjectSetup::resolve(),
+        ValuableDirector::resolve(),
+        ItemGun::resolve(),
+        Item::resolve(),
+        StatsManager::resolve(),
+        PunManager::resolve(),
+        ExtractionPoint::resolve(),
+        ExtractionState::resolve(),
+        CosmeticWorldObject::resolve(),
+        RoundDirector::resolve(),
+        TruckSafetySpawnPoint::resolve(),
+        PlayerDeathHead::resolve(),
+        MetaManager::resolve(),
+    ])
+}
+
+/// Reads a static singleton field such as `RunManager.instance`.
+///
+/// # Safety
+///
+/// `field` must be the resolved address of a static reference field.
+pub(crate) unsafe fn read_static<T: Copy>(field: *mut T) -> T {
+    // SAFETY: guaranteed by the caller; static storage stays valid for the process lifetime.
+    unsafe { field.read() }
+}
+
+/// Reads an instance field.
+///
+/// # Safety
+///
+/// `field` must point into a live object, as returned by a field accessor of a non-null binding.
+pub(crate) unsafe fn read<T: Copy>(field: *mut T) -> T {
+    // SAFETY: guaranteed by the caller.
+    unsafe { field.read() }
+}
+
+/// Writes an instance field.
+///
+/// # Safety
+///
+/// `field` must point into a live object, as returned by a field accessor of a non-null binding.
+pub(crate) unsafe fn write<T>(field: *mut T, value: T) {
+    // SAFETY: guaranteed by the caller.
+    unsafe { field.write(value) }
+}
+
+impl SemiFunc {
+    fn flag(method: crate::mono::Method) -> CallResult<bool> {
+        // SAFETY: attached thread; the flags used with this helper are static `bool ()`.
+        let value = unsafe { call_thunk!(method, "SemiFunc flag", fn() -> MonoBool, ()) }?;
+        Ok(value != 0)
+    }
+
+    /// `SemiFunc.MainCamera()`.
+    pub(crate) fn camera() -> CallResult<Camera> {
+        // SAFETY: attached thread; the method is static `Camera ()`.
+        unsafe {
+            call_thunk!(
+                Self::main_camera(),
+                "SemiFunc.MainCamera",
+                fn() -> Camera,
+                ()
+            )
+        }
+    }
+
+    /// `SemiFunc.IsMasterClientOrSingleplayer()`.
+    pub(crate) fn is_host() -> CallResult<bool> {
+        Self::flag(Self::is_master_client_or_singleplayer())
+    }
+
+    /// `SemiFunc.IsMultiplayer()`.
+    pub(crate) fn multiplayer() -> CallResult<bool> {
+        Self::flag(Self::is_multiplayer())
+    }
+
+    /// `SemiFunc.IsMasterClient()`.
+    pub(crate) fn master_client() -> CallResult<bool> {
+        Self::flag(Self::is_master_client())
+    }
+
+    /// `SemiFunc.PhotonViewIDPlayerAvatarLocal()`.
+    pub(crate) fn local_view_id() -> CallResult<i32> {
+        // SAFETY: attached thread; the method is static `int ()`.
+        unsafe {
+            call_thunk!(
+                Self::photon_view_id_player_avatar_local(),
+                "SemiFunc.PhotonViewIDPlayerAvatarLocal",
+                fn() -> i32,
+                ()
+            )
+        }
+    }
+
+    /// `SemiFunc.LayerMaskGetVisionObstruct()` as a raw mask.
+    pub(crate) fn vision_obstruct_mask() -> CallResult<i32> {
+        // SAFETY: attached thread; the method is static `LayerMask ()`, returned boxed; LayerMask wraps a single int.
+        let boxed = unsafe {
+            call_thunk!(
+                Self::layer_mask_get_vision_obstruct(),
+                "SemiFunc.LayerMaskGetVisionObstruct",
+                fn() -> *const crate::mono::Boxed<i32>,
+                ()
+            )
+        }?;
+        // SAFETY: the thunk returns a boxed LayerMask, which is a single int.
+        unsafe { crate::mono::Boxed::unbox(boxed) }.ok_or(unity::CallError::Null("LayerMask"))
+    }
+
+    /// `SemiFunc.PlayerGetName(player)`.
+    pub(crate) fn player_name(player: PlayerAvatar) -> CallResult<Option<String>> {
+        require(player.0, "PlayerAvatar")?;
+        // SAFETY: attached thread; the method is static `string (PlayerAvatar)`.
+        let name = unsafe {
+            call_thunk!(
+                Self::player_get_name(),
+                "SemiFunc.PlayerGetName",
+                fn(PlayerAvatar) -> ObjPtr,
+                (player)
+            )
+        }?;
+        // SAFETY: the thunk returned null or a live string.
+        Ok(unsafe { crate::mono::read_string(name) })
+    }
+}
+
+impl PrefabRef {
+    /// `PrefabRef.Prefab`: loads the prefab if needed.
+    pub(crate) fn prefab(self) -> CallResult<GameObject> {
+        require(self.0, "PrefabRef")?;
+        // SAFETY: attached thread; the getter is `GameObject (PrefabRef)`.
+        unsafe {
+            call_thunk!(
+                Self::get_prefab(),
+                "PrefabRef.get_Prefab",
+                fn(PrefabRef) -> GameObject,
+                (self)
+            )
+        }
+    }
 }

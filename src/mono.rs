@@ -1,9 +1,10 @@
 //! Bindings to the embedded Mono runtime used by Unity.
 //!
 //! Exported `mono_*` functions are resolved once from the runtime module (`mono-2.0-bdwgc.dll`) and wrapped into small handle types: [`Image`], [`Class`] and [`Method`].
-//! Game classes are described on top of these handles in [`crate::game::classes`].
+//! The module also knows the memory layout of the few managed types the mod reads directly: strings, arrays, `List<T>` and `Dictionary<TKey, TValue>`.
+//! Game classes are described on top of these handles in [`crate::game::classes`] and engine classes in [`crate::game::unity`].
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fmt;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
@@ -16,52 +17,38 @@ use hudhook::windows::Win32::System::Diagnostics::ToolHelp::{
 use hudhook::windows::Win32::System::LibraryLoader::GetProcAddress;
 use hudhook::windows::core::PCSTR;
 
-/// Opaque `MonoDomain`.
-#[repr(C)]
-pub(crate) struct MonoDomain {
-    _opaque: [u8; 0],
+/// Declares opaque runtime types that are only handled through pointers.
+macro_rules! opaque {
+    ($($(#[$attr:meta])* $name:ident;)*) => {$(
+        $(#[$attr])*
+        #[repr(C)]
+        pub(crate) struct $name {
+            _opaque: [u8; 0],
+        }
+    )*};
 }
 
-/// Opaque `MonoAssembly`.
-#[repr(C)]
-pub(crate) struct MonoAssembly {
-    _opaque: [u8; 0],
-}
-
-/// Opaque `MonoImage`.
-#[repr(C)]
-pub(crate) struct MonoImage {
-    _opaque: [u8; 0],
-}
-
-/// Opaque `MonoClass`.
-#[repr(C)]
-pub(crate) struct MonoClass {
-    _opaque: [u8; 0],
-}
-
-/// Opaque `MonoClassField`.
-#[repr(C)]
-pub(crate) struct MonoClassField {
-    _opaque: [u8; 0],
-}
-
-/// Opaque `MonoMethod`.
-#[repr(C)]
-pub(crate) struct MonoMethod {
-    _opaque: [u8; 0],
-}
-
-/// Opaque `MonoVTable`.
-#[repr(C)]
-pub(crate) struct MonoVTable {
-    _opaque: [u8; 0],
-}
-
-/// Opaque `MonoThread`.
-#[repr(C)]
-pub(crate) struct MonoThread {
-    _opaque: [u8; 0],
+opaque! {
+    /// Opaque `MonoDomain`.
+    MonoDomain;
+    /// Opaque `MonoAssembly`.
+    MonoAssembly;
+    /// Opaque `MonoImage`.
+    MonoImage;
+    /// Opaque `MonoClass`.
+    MonoClass;
+    /// Opaque `MonoClassField`.
+    MonoClassField;
+    /// Opaque `MonoMethod`.
+    MonoMethod;
+    /// Opaque `MonoMethodSignature`.
+    MonoMethodSignature;
+    /// Opaque `MonoType`.
+    MonoType;
+    /// Opaque `MonoVTable`.
+    MonoVTable;
+    /// Opaque `MonoThread`.
+    MonoThread;
 }
 
 /// Header of every managed object; game objects are only handled through pointers to it.
@@ -79,8 +66,18 @@ pub(crate) type ObjPtr = *mut MonoObject;
 /// It is read as `u8` rather than `bool`, because any byte other than 0 or 1 would be undefined behaviour for a Rust `bool`.
 pub(crate) type MonoBool = u8;
 
+/// Size of [`MonoObject`]: offset of the first field of a boxed value or of a managed object.
+pub(crate) const OBJECT_HEADER: usize = size_of::<MonoObject>();
+
 /// `FIELD_ATTRIBUTE_STATIC` from ECMA-335 II.23.1.5.
 const FIELD_ATTRIBUTE_STATIC: u32 = 0x0010;
+
+/// Offset of `MonoString::length`; the UTF-16 characters follow it.
+const STRING_LENGTH_OFFSET: usize = OBJECT_HEADER;
+/// Offset of `MonoArray::max_length`.
+const ARRAY_LENGTH_OFFSET: usize = OBJECT_HEADER + size_of::<usize>();
+/// Offset of the first element of a `MonoArray`; elements are 8-byte aligned.
+const ARRAY_DATA_OFFSET: usize = OBJECT_HEADER + 2 * size_of::<usize>();
 
 type GFunc = unsafe extern "C" fn(data: *mut c_void, user_data: *mut c_void);
 
@@ -108,7 +105,7 @@ pub(crate) enum MonoError {
         class: &'static CStr,
         field: &'static CStr,
     },
-    /// The class has no method with the given name and parameter count.
+    /// The class has no method matching the name and the query.
     MethodNotFound {
         class: &'static CStr,
         method: &'static CStr,
@@ -118,6 +115,35 @@ pub(crate) enum MonoError {
         class: &'static CStr,
         method: &'static CStr,
     },
+    /// The runtime could not create the class vtable or reflection object.
+    TypeUnavailable(&'static CStr),
+    /// Several bindings failed; every failure is listed.
+    Multiple(Vec<MonoError>),
+}
+
+impl MonoError {
+    /// Combines the results of several independent resolutions, keeping every error.
+    ///
+    /// # Errors
+    ///
+    /// Returns the single error, or [`MonoError::Multiple`] if more than one resolution failed.
+    pub(crate) fn collect(
+        results: impl IntoIterator<Item = Result<(), MonoError>>,
+    ) -> Result<(), MonoError> {
+        let mut errors: Vec<MonoError> = results
+            .into_iter()
+            .filter_map(Result::err)
+            .flat_map(|error| match error {
+                MonoError::Multiple(inner) => inner,
+                single => vec![single],
+            })
+            .collect();
+        match errors.len() {
+            0 => Ok(()),
+            1 => Err(errors.remove(0)),
+            _ => Err(MonoError::Multiple(errors)),
+        }
+    }
 }
 
 impl fmt::Display for MonoError {
@@ -144,6 +170,13 @@ impl fmt::Display for MonoError {
             Self::CompileFailed { class, method } => {
                 write!(f, "failed to compile {class:?}.{method:?}")
             }
+            Self::TypeUnavailable(class) => write!(f, "runtime type of {class:?} is unavailable"),
+            Self::Multiple(errors) => {
+                write!(f, "{} bindings failed:", errors.len())?;
+                errors
+                    .iter()
+                    .try_for_each(|error| write!(f, "\n  - {error}"))
+            }
         }
     }
 }
@@ -152,8 +185,11 @@ impl std::error::Error for MonoError {}
 
 /// Function table of the Mono embedding API.
 pub(crate) struct Api {
-    pub(crate) runtime_invoke: *mut c_void,
+    pub(crate) runtime_invoke_ptr: *mut c_void,
+    runtime_invoke:
+        unsafe extern "C" fn(*mut MonoMethod, *mut c_void, *mut *mut c_void, *mut ObjPtr) -> ObjPtr,
     get_root_domain: unsafe extern "C" fn() -> *mut MonoDomain,
+    get_object_class: unsafe extern "C" fn() -> *mut MonoClass,
     thread_attach: unsafe extern "C" fn(*mut MonoDomain) -> *mut MonoThread,
     thread_detach: unsafe extern "C" fn(*mut MonoThread),
     assembly_foreach: unsafe extern "C" fn(GFunc, *mut c_void),
@@ -165,13 +201,34 @@ pub(crate) struct Api {
         unsafe extern "C" fn(*mut MonoClass, *const c_char) -> *mut MonoClassField,
     class_get_method_from_name:
         unsafe extern "C" fn(*mut MonoClass, *const c_char, c_int) -> *mut MonoMethod,
+    class_get_methods: unsafe extern "C" fn(*mut MonoClass, *mut *mut c_void) -> *mut MonoMethod,
+    class_get_parent: unsafe extern "C" fn(*mut MonoClass) -> *mut MonoClass,
+    class_get_type: unsafe extern "C" fn(*mut MonoClass) -> *mut MonoType,
+    class_get_element_class: unsafe extern "C" fn(*mut MonoClass) -> *mut MonoClass,
+    class_array_element_size: unsafe extern "C" fn(*mut MonoClass) -> c_int,
     class_vtable: unsafe extern "C" fn(*mut MonoDomain, *mut MonoClass) -> *mut MonoVTable,
     vtable_get_static_field_data: unsafe extern "C" fn(*mut MonoVTable) -> *mut c_void,
     field_get_offset: unsafe extern "C" fn(*mut MonoClassField) -> u32,
     field_get_flags: unsafe extern "C" fn(*mut MonoClassField) -> u32,
+    field_static_get_value: unsafe extern "C" fn(*mut MonoVTable, *mut MonoClassField, *mut c_void),
     compile_method: unsafe extern "C" fn(*mut MonoMethod) -> *mut c_void,
     method_get_unmanaged_thunk: unsafe extern "C" fn(*mut MonoMethod) -> *mut c_void,
     method_get_name: unsafe extern "C" fn(*mut MonoMethod) -> *const c_char,
+    method_signature: unsafe extern "C" fn(*mut MonoMethod) -> *mut MonoMethodSignature,
+    signature_get_return_type: unsafe extern "C" fn(*mut MonoMethodSignature) -> *mut MonoType,
+    signature_get_params:
+        unsafe extern "C" fn(*mut MonoMethodSignature, *mut *mut c_void) -> *mut MonoType,
+    type_get_name: unsafe extern "C" fn(*mut MonoType) -> *mut c_char,
+    type_get_object: unsafe extern "C" fn(*mut MonoDomain, *mut MonoType) -> ObjPtr,
+    free: unsafe extern "C" fn(*mut c_void),
+    object_new: unsafe extern "C" fn(*mut MonoDomain, *mut MonoClass) -> ObjPtr,
+    object_get_class: unsafe extern "C" fn(ObjPtr) -> *mut MonoClass,
+    runtime_object_init: unsafe extern "C" fn(ObjPtr),
+    value_box: unsafe extern "C" fn(*mut MonoDomain, *mut MonoClass, *mut c_void) -> ObjPtr,
+    string_new: unsafe extern "C" fn(*mut MonoDomain, *const c_char) -> ObjPtr,
+    array_new: unsafe extern "C" fn(*mut MonoDomain, *mut MonoClass, usize) -> ObjPtr,
+    gc_wbarrier_set_arrayref: unsafe extern "C" fn(ObjPtr, *mut c_void, ObjPtr),
+    gchandle_new: unsafe extern "C" fn(ObjPtr, MonoBool) -> u32,
 }
 
 // SAFETY: the table only holds addresses of runtime exports, which are immutable and callable from any thread attached to the runtime.
@@ -251,8 +308,10 @@ pub(crate) fn load(module: HMODULE) -> Result<(), MonoError> {
     }
 
     let api = Api {
-        runtime_invoke: proc(c"mono_runtime_invoke")?,
+        runtime_invoke_ptr: proc(c"mono_runtime_invoke")?,
+        runtime_invoke: resolve!(c"mono_runtime_invoke"),
         get_root_domain: resolve!(c"mono_get_root_domain"),
+        get_object_class: resolve!(c"mono_get_object_class"),
         thread_attach: resolve!(c"mono_thread_attach"),
         thread_detach: resolve!(c"mono_thread_detach"),
         assembly_foreach: resolve!(c"mono_assembly_foreach"),
@@ -261,13 +320,33 @@ pub(crate) fn load(module: HMODULE) -> Result<(), MonoError> {
         class_from_name: resolve!(c"mono_class_from_name"),
         class_get_field_from_name: resolve!(c"mono_class_get_field_from_name"),
         class_get_method_from_name: resolve!(c"mono_class_get_method_from_name"),
+        class_get_methods: resolve!(c"mono_class_get_methods"),
+        class_get_parent: resolve!(c"mono_class_get_parent"),
+        class_get_type: resolve!(c"mono_class_get_type"),
+        class_get_element_class: resolve!(c"mono_class_get_element_class"),
+        class_array_element_size: resolve!(c"mono_class_array_element_size"),
         class_vtable: resolve!(c"mono_class_vtable"),
         vtable_get_static_field_data: resolve!(c"mono_vtable_get_static_field_data"),
         field_get_offset: resolve!(c"mono_field_get_offset"),
         field_get_flags: resolve!(c"mono_field_get_flags"),
+        field_static_get_value: resolve!(c"mono_field_static_get_value"),
         compile_method: resolve!(c"mono_compile_method"),
         method_get_unmanaged_thunk: resolve!(c"mono_method_get_unmanaged_thunk"),
         method_get_name: resolve!(c"mono_method_get_name"),
+        method_signature: resolve!(c"mono_method_signature"),
+        signature_get_return_type: resolve!(c"mono_signature_get_return_type"),
+        signature_get_params: resolve!(c"mono_signature_get_params"),
+        type_get_name: resolve!(c"mono_type_get_name"),
+        type_get_object: resolve!(c"mono_type_get_object"),
+        free: resolve!(c"mono_free"),
+        object_new: resolve!(c"mono_object_new"),
+        object_get_class: resolve!(c"mono_object_get_class"),
+        runtime_object_init: resolve!(c"mono_runtime_object_init"),
+        value_box: resolve!(c"mono_value_box"),
+        string_new: resolve!(c"mono_string_new"),
+        array_new: resolve!(c"mono_array_new"),
+        gc_wbarrier_set_arrayref: resolve!(c"mono_gc_wbarrier_set_arrayref"),
+        gchandle_new: resolve!(c"mono_gchandle_new"),
     };
     // A repeated load keeps the first table; both point into the same module.
     let _ = API.set(api);
@@ -334,6 +413,73 @@ pub(crate) unsafe fn method_name<'a>(method: *mut MonoMethod) -> &'a CStr {
     }
 }
 
+/// Returns the full name of a type, e.g. `System.Int32` or `UnityEngine.Component[]`.
+///
+/// # Safety
+///
+/// `ty` must be a valid `MonoType` pointer.
+unsafe fn type_name(ty: *mut MonoType) -> String {
+    let api = api();
+    // SAFETY: the caller guarantees `ty` is valid; the result is a g_malloc'ed C string or null.
+    let raw = unsafe { (api.type_get_name)(ty) };
+    if raw.is_null() {
+        return String::new();
+    }
+    // SAFETY: a non-null result is NUL-terminated.
+    let name = unsafe { CStr::from_ptr(raw) }
+        .to_string_lossy()
+        .into_owned();
+    // SAFETY: the string was allocated by the runtime and is released exactly once.
+    unsafe { (api.free)(raw.cast()) };
+    name
+}
+
+/// Builds the signature string of a method in the form `Return(Param1,Param2)`.
+///
+/// # Safety
+///
+/// `method` must be a valid `MonoMethod` pointer.
+unsafe fn method_signature(method: *mut MonoMethod) -> String {
+    let api = api();
+    // SAFETY: `method` is valid; its signature is owned by the runtime.
+    let sig = unsafe { (api.method_signature)(method) };
+    if sig.is_null() {
+        return String::new();
+    }
+    // SAFETY: `sig` is a live signature.
+    let mut text = unsafe { type_name((api.signature_get_return_type)(sig)) };
+    text.push('(');
+    let mut iter: *mut c_void = std::ptr::null_mut();
+    let mut first = true;
+    loop {
+        // SAFETY: `iter` is the opaque cursor required by mono_signature_get_params.
+        let param = unsafe { (api.signature_get_params)(sig, &mut iter) };
+        if param.is_null() {
+            break;
+        }
+        if !first {
+            text.push(',');
+        }
+        first = false;
+        // SAFETY: `param` was returned by the runtime for this signature.
+        text.push_str(&unsafe { type_name(param) });
+    }
+    text.push(')');
+    text
+}
+
+/// How to choose among overloads of a method.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MethodQuery {
+    /// The first method with this many parameters; `-1` matches any overload.
+    Params(c_int),
+    /// The method whose signature, as built by `Return(Param1,Param2)` from runtime type names, equals the string.
+    Signature(&'static str),
+}
+
+/// Matches any overload.
+pub(crate) const ANY: MethodQuery = MethodQuery::Params(-1);
+
 /// A loaded assembly image.
 #[derive(Clone, Copy)]
 pub(crate) struct Image(NonNull<MonoImage>);
@@ -381,7 +527,7 @@ impl Image {
             .ok_or(MonoError::AssemblyNotFound(name))
     }
 
-    /// Finds a class in this image.
+    /// Finds a class in this image. Nested classes use `Outer/Inner` names.
     ///
     /// # Errors
     ///
@@ -408,6 +554,55 @@ pub(crate) struct Class {
 }
 
 impl Class {
+    /// Raw class pointer.
+    pub(crate) fn raw(self) -> *mut MonoClass {
+        self.ptr.as_ptr()
+    }
+
+    /// The `MonoType` describing this class; reflection objects point to it.
+    pub(crate) fn mono_type(self) -> *mut MonoType {
+        // SAFETY: the class is live.
+        unsafe { (api().class_get_type)(self.ptr.as_ptr()) }
+    }
+
+    /// Size of one element of an array of this class: the unboxed size for value types, a pointer for reference types.
+    pub(crate) fn array_element_size(self) -> usize {
+        // SAFETY: the class is live.
+        usize::try_from(unsafe { (api().class_array_element_size)(self.ptr.as_ptr()) }).unwrap_or(0)
+    }
+
+    /// Returns the class vtable in the root domain, creating it (and running the static constructor) if needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MonoError::NoDomain`] or [`MonoError::TypeUnavailable`].
+    pub(crate) fn vtable(self) -> Result<*mut MonoVTable, MonoError> {
+        let domain = root_domain()?;
+        // SAFETY: domain and class are live.
+        let vtable = unsafe { (api().class_vtable)(domain.as_ptr(), self.ptr.as_ptr()) };
+        if vtable.is_null() {
+            Err(MonoError::TypeUnavailable(self.name))
+        } else {
+            Ok(vtable)
+        }
+    }
+
+    /// Returns the `System.Type` object of this class, as passed to `GetComponent(Type)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MonoError::NoDomain`] or [`MonoError::TypeUnavailable`].
+    pub(crate) fn type_object(self) -> Result<ObjPtr, MonoError> {
+        let domain = root_domain()?;
+        // SAFETY: domain and type are live; the runtime caches reflection objects per domain, so the object stays alive.
+        let object = unsafe { (api().type_get_object)(domain.as_ptr(), self.mono_type()) };
+        if object.is_null() {
+            Err(MonoError::TypeUnavailable(self.name))
+        } else {
+            Ok(object)
+        }
+    }
+
     fn field(self, name: &'static CStr) -> Result<(*mut MonoClassField, bool), MonoError> {
         // SAFETY: the class is live and `name` is NUL-terminated.
         let field = unsafe { (api().class_get_field_from_name)(self.ptr.as_ptr(), name.as_ptr()) };
@@ -424,6 +619,8 @@ impl Class {
 
     /// Returns the byte offset of an instance field from the start of the object (the object header included).
     ///
+    /// Base classes are searched too.
+    ///
     /// # Errors
     ///
     /// Returns [`MonoError::FieldNotFound`] or [`MonoError::FieldKindMismatch`] if the field is missing or static.
@@ -439,13 +636,23 @@ impl Class {
         Ok(unsafe { (api().field_get_offset)(field) } as usize)
     }
 
+    /// Returns the offset of a field of a value type within its unboxed data.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Class::field_offset`].
+    pub(crate) fn value_field_offset(self, name: &'static CStr) -> Result<usize, MonoError> {
+        // The runtime reports value type field offsets as if the value were boxed.
+        Ok(self.field_offset(name)?.saturating_sub(OBJECT_HEADER))
+    }
+
     /// Returns the address of a static field's storage.
     ///
     /// The class vtable is created on demand, which may run the static constructor, so call this from a thread attached to the runtime.
     ///
     /// # Errors
     ///
-    /// Returns [`MonoError::FieldNotFound`], [`MonoError::FieldKindMismatch`] or [`MonoError::NoDomain`].
+    /// Returns [`MonoError::FieldNotFound`], [`MonoError::FieldKindMismatch`], [`MonoError::NoDomain`] or [`MonoError::TypeUnavailable`].
     pub(crate) fn static_field_address(self, name: &'static CStr) -> Result<usize, MonoError> {
         let (field, is_static) = self.field(name)?;
         if !is_static {
@@ -454,32 +661,38 @@ impl Class {
                 field: name,
             });
         }
-        let api = api();
-        let domain = root_domain()?;
-        // SAFETY: domain and class are live; the runtime returns the vtable of the class in that domain.
-        let vtable = unsafe { (api.class_vtable)(domain.as_ptr(), self.ptr.as_ptr()) };
-        if vtable.is_null() {
-            return Err(MonoError::FieldNotFound {
-                class: self.name,
-                field: name,
-            });
-        }
+        let vtable = self.vtable()?;
         // SAFETY: `vtable` is live. Static data of the Boehm GC used by Unity never moves, so the address stays valid.
-        let data = unsafe { (api.vtable_get_static_field_data)(vtable) };
+        let data = unsafe { (api().vtable_get_static_field_data)(vtable) };
         if data.is_null() {
-            return Err(MonoError::FieldNotFound {
-                class: self.name,
-                field: name,
-            });
+            return Err(MonoError::TypeUnavailable(self.name));
         }
         // SAFETY: `field` belongs to this class.
-        let offset = unsafe { (api.field_get_offset)(field) } as usize;
+        let offset = unsafe { (api().field_get_offset)(field) } as usize;
         Ok(data as usize + offset)
     }
 
-    /// Finds a method (searching base classes too) and compiles it.
+    /// Returns the value of an enum literal, e.g. `Idle` of `ExtractionPoint/State`.
     ///
-    /// `param_count` of `-1` matches any overload.
+    /// # Errors
+    ///
+    /// Returns [`MonoError::FieldNotFound`] or [`MonoError::FieldKindMismatch`] if the literal is missing, or an error from [`Class::vtable`].
+    pub(crate) fn enum_value(self, name: &'static CStr) -> Result<i32, MonoError> {
+        let (field, is_static) = self.field(name)?;
+        if !is_static {
+            return Err(MonoError::FieldKindMismatch {
+                class: self.name,
+                field: name,
+            });
+        }
+        let vtable = self.vtable()?;
+        let mut value: i32 = 0;
+        // SAFETY: the game enums read here are backed by `int`, so the runtime writes exactly 4 bytes into `value`.
+        unsafe { (api().field_static_get_value)(vtable, field, (&raw mut value).cast()) };
+        Ok(value)
+    }
+
+    /// Finds a method (searching base classes too) and compiles it.
     ///
     /// # Errors
     ///
@@ -487,12 +700,12 @@ impl Class {
     pub(crate) fn method(
         self,
         name: &'static CStr,
-        param_count: c_int,
+        query: MethodQuery,
     ) -> Result<Method, MonoError> {
         let api = api();
-        // SAFETY: the class is live and `name` is NUL-terminated.
-        let method = unsafe {
-            (api.class_get_method_from_name)(self.ptr.as_ptr(), name.as_ptr(), param_count)
+        let method = match query {
+            MethodQuery::Params(count) => self.find_by_param_count(name, count),
+            MethodQuery::Signature(signature) => self.find_by_signature(name, signature),
         };
         if method.is_null() {
             return Err(MonoError::MethodNotFound {
@@ -511,15 +724,59 @@ impl Class {
             });
         }
         Ok(Method {
+            handle: method as usize,
             native: native as usize,
             thunk: thunk as usize,
         })
+    }
+
+    /// Finds a method by name and parameter count in this class or its base classes.
+    ///
+    /// `mono_class_get_method_from_name` only looks at the class itself, while some game classes inherit their members from a generic base (e.g. `PrefabRef : PrefabRef<GameObject>`), so the base chain is walked here.
+    fn find_by_param_count(self, name: &CStr, count: c_int) -> *mut MonoMethod {
+        let api = api();
+        let mut class = self.ptr.as_ptr();
+        while !class.is_null() {
+            // SAFETY: `class` is live and `name` is NUL-terminated; for generic instances the runtime inflates the method found in the definition.
+            let method = unsafe { (api.class_get_method_from_name)(class, name.as_ptr(), count) };
+            if !method.is_null() {
+                return method;
+            }
+            // SAFETY: `class` is live; the root class has a null parent, which ends the loop.
+            class = unsafe { (api.class_get_parent)(class) };
+        }
+        std::ptr::null_mut()
+    }
+
+    fn find_by_signature(self, name: &CStr, signature: &str) -> *mut MonoMethod {
+        let api = api();
+        let mut class = self.ptr.as_ptr();
+        while !class.is_null() {
+            let mut iter: *mut c_void = std::ptr::null_mut();
+            loop {
+                // SAFETY: `class` is live and `iter` is the opaque cursor of mono_class_get_methods.
+                let method = unsafe { (api.class_get_methods)(class, &mut iter) };
+                if method.is_null() {
+                    break;
+                }
+                // SAFETY: `method` was returned by the runtime.
+                if unsafe { method_name(method) } == name
+                    && unsafe { method_signature(method) } == signature
+                {
+                    return method;
+                }
+            }
+            // SAFETY: `class` is live; the root class has a null parent, which ends the loop.
+            class = unsafe { (api.class_get_parent)(class) };
+        }
+        std::ptr::null_mut()
     }
 }
 
 /// A compiled managed method.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Method {
+    handle: usize,
     native: usize,
     thunk: usize,
 }
@@ -535,6 +792,7 @@ impl Method {
     /// Returns the unmanaged thunk typed as `F`.
     ///
     /// A thunk takes the managed arguments (`this` first for instance methods) followed by an out-pointer that receives a thrown exception.
+    /// Value type arguments are passed as pointers to boxed values (see [`Boxed`]) and value type results are returned boxed.
     ///
     /// # Safety
     ///
@@ -544,13 +802,376 @@ impl Method {
         // SAFETY: the caller guarantees `F` is the thunk's function pointer type; sizes match.
         unsafe { std::mem::transmute_copy::<usize, F>(&self.thunk) }
     }
+
+    /// Invokes the method through `mono_runtime_invoke`, which goes through the same path as reflection calls.
+    ///
+    /// `args` holds pointers to the arguments: to the value for value types, the object itself for reference types.
+    ///
+    /// # Errors
+    ///
+    /// Returns the thrown exception object.
+    ///
+    /// # Safety
+    ///
+    /// `this` must be a live instance of the declaring class (or null for static methods), `args` must match the parameters, and the call must happen on an attached thread.
+    pub(crate) unsafe fn invoke(
+        self,
+        this: ObjPtr,
+        args: &mut [*mut c_void],
+    ) -> Result<ObjPtr, ObjPtr> {
+        let mut exception: ObjPtr = std::ptr::null_mut();
+        let params = if args.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            args.as_mut_ptr()
+        };
+        // SAFETY: forwarded from the caller.
+        let result = unsafe {
+            (api().runtime_invoke)(
+                self.handle as *mut MonoMethod,
+                this.cast(),
+                params,
+                &mut exception,
+            )
+        };
+        if exception.is_null() {
+            Ok(result)
+        } else {
+            Err(exception)
+        }
+    }
 }
 
-/// Logs a managed exception produced by a thunk call. Returns `true` if one was thrown.
-pub(crate) fn report_exception(exception: ObjPtr, context: &str) -> bool {
-    if exception.is_null() {
-        return false;
+/// A value type boxed on the native stack, as expected by thunks for value type arguments.
+///
+/// The layout matches a managed boxed object: object header followed by the value.
+#[repr(C)]
+pub(crate) struct Boxed<T: Copy> {
+    vtable: *mut MonoVTable,
+    sync: *mut c_void,
+    value: T,
+}
+
+impl<T: Copy> Boxed<T> {
+    /// Boxes `value` with the vtable of its managed type.
+    pub(crate) fn new(vtable: *mut MonoVTable, value: T) -> Self {
+        Self {
+            vtable,
+            sync: std::ptr::null_mut(),
+            value,
+        }
     }
-    crate::log_error!("managed exception in {context} (object {exception:p})");
-    true
+
+    /// Pointer to pass to a thunk.
+    pub(crate) fn as_ptr(&self) -> *const Self {
+        self
+    }
+
+    /// Reads the value out of a boxed object returned by a thunk.
+    ///
+    /// # Safety
+    ///
+    /// `object` must be null or a boxed value of type `T`.
+    pub(crate) unsafe fn unbox(object: *const Self) -> Option<T> {
+        // SAFETY: guaranteed by the caller.
+        unsafe { object.as_ref() }.map(|boxed| boxed.value)
+    }
+}
+
+/// Reads a managed `System.String`.
+///
+/// # Safety
+///
+/// `string` must be null or a live `System.String`.
+pub(crate) unsafe fn read_string(string: ObjPtr) -> Option<String> {
+    if string.is_null() {
+        return None;
+    }
+    let base = string.cast::<u8>();
+    // SAFETY: a live string has an `int` length after the header, followed by that many UTF-16 units.
+    let chars = unsafe {
+        let len = usize::try_from(base.add(STRING_LENGTH_OFFSET).cast::<i32>().read()).ok()?;
+        std::slice::from_raw_parts(base.add(STRING_LENGTH_OFFSET + 4).cast::<u16>(), len)
+    };
+    Some(String::from_utf16_lossy(chars))
+}
+
+/// Creates a managed string. Returns null if the domain is not ready or `text` contains a NUL.
+pub(crate) fn new_string(text: &str) -> ObjPtr {
+    let (Ok(domain), Ok(text)) = (root_domain(), CString::new(text)) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: the domain is live and `text` is NUL-terminated UTF-8.
+    unsafe { (api().string_new)(domain.as_ptr(), text.as_ptr()) }
+}
+
+/// Allocates an object of `class` and runs its parameterless constructor. Returns null on failure.
+///
+/// # Safety
+///
+/// Must be called on an attached thread; `class` must be a reference type with a parameterless constructor.
+pub(crate) unsafe fn new_object(class: *mut MonoClass) -> ObjPtr {
+    let Ok(domain) = root_domain() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        let object = (api().object_new)(domain.as_ptr(), class);
+        if !object.is_null() {
+            (api().runtime_object_init)(object);
+        }
+        object
+    }
+}
+
+/// Allocates an object of `class` without running any constructor. Returns null on failure.
+///
+/// # Safety
+///
+/// Must be called on an attached thread with a live `class`.
+pub(crate) unsafe fn alloc_object(class: *mut MonoClass) -> ObjPtr {
+    let Ok(domain) = root_domain() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: forwarded from the caller.
+    unsafe { (api().object_new)(domain.as_ptr(), class) }
+}
+
+/// Boxes `value` on the managed heap. Returns null on failure.
+///
+/// # Safety
+///
+/// `class` must be the value type class whose layout is `T`; must be called on an attached thread.
+pub(crate) unsafe fn box_value<T: Copy>(class: *mut MonoClass, value: &T) -> ObjPtr {
+    let Ok(domain) = root_domain() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: the runtime copies `size_of::<T>()` bytes from `value`, as guaranteed by the caller.
+    unsafe {
+        (api().value_box)(
+            domain.as_ptr(),
+            class,
+            std::ptr::from_ref(value).cast_mut().cast(),
+        )
+    }
+}
+
+/// Creates a `System.Object[]` holding `items`. Returns null on failure.
+///
+/// # Safety
+///
+/// Every item must be null or a live managed object; must be called on an attached thread.
+pub(crate) unsafe fn new_object_array(items: &[ObjPtr]) -> ObjPtr {
+    let Ok(domain) = root_domain() else {
+        return std::ptr::null_mut();
+    };
+    let api = api();
+    // SAFETY: the domain is live and System.Object is always loaded.
+    let array = unsafe { (api.array_new)(domain.as_ptr(), (api.get_object_class)(), items.len()) };
+    if array.is_null() {
+        return array;
+    }
+    for (index, &item) in items.iter().enumerate() {
+        // SAFETY: the array has `items.len()` reference slots; the write barrier keeps the incremental GC informed.
+        unsafe {
+            let slot = array
+                .cast::<u8>()
+                .add(ARRAY_DATA_OFFSET + index * size_of::<ObjPtr>());
+            (api.gc_wbarrier_set_arrayref)(array, slot.cast(), item);
+        }
+    }
+    array
+}
+
+/// Creates a strong GC handle so the object survives while native code holds a pointer to it. The handle is never freed.
+///
+/// # Safety
+///
+/// `object` must be a live managed object; must be called on an attached thread.
+pub(crate) unsafe fn pin(object: ObjPtr) {
+    if !object.is_null() {
+        // SAFETY: forwarded from the caller.
+        unsafe { (api().gchandle_new)(object, 0) };
+    }
+}
+
+/// Returns the class of a managed object.
+///
+/// # Safety
+///
+/// `object` must be a live managed object.
+unsafe fn class_of(object: ObjPtr) -> *mut MonoClass {
+    // SAFETY: forwarded from the caller.
+    unsafe { (api().object_get_class)(object) }
+}
+
+/// Returns the elements of a managed array of `T`.
+///
+/// # Safety
+///
+/// `array` must be null or a live single-dimensional array whose elements have the layout of `T`, and must stay alive while the slice is used.
+pub(crate) unsafe fn array_slice<'a, T>(array: ObjPtr) -> &'a [T] {
+    if array.is_null() {
+        return &[];
+    }
+    let base = array.cast::<u8>();
+    // SAFETY: a live array stores its length after the bounds pointer and the elements at ARRAY_DATA_OFFSET.
+    unsafe {
+        let len = base.add(ARRAY_LENGTH_OFFSET).cast::<usize>().read();
+        std::slice::from_raw_parts(base.add(ARRAY_DATA_OFFSET).cast::<T>(), len)
+    }
+}
+
+/// Field offsets of `System.Collections.Generic.List<T>` for reference types.
+#[derive(Clone, Copy)]
+struct ListLayout {
+    items: usize,
+    size: usize,
+}
+
+static LIST_LAYOUT: OnceLock<Option<ListLayout>> = OnceLock::new();
+
+fn list_layout(list: ObjPtr) -> Option<ListLayout> {
+    *LIST_LAYOUT.get_or_init(|| {
+        let api = api();
+        // SAFETY: the caller of `list_slice` guarantees `list` is a live List<T>.
+        let class = unsafe { class_of(list) };
+        let offset = |name: &CStr| {
+            // SAFETY: `class` is live and `name` is NUL-terminated.
+            let field = unsafe { (api.class_get_field_from_name)(class, name.as_ptr()) };
+            // SAFETY: checked for null; the field belongs to `class`.
+            (!field.is_null()).then(|| unsafe { (api.field_get_offset)(field) } as usize)
+        };
+        let layout = ListLayout {
+            items: offset(c"_items")?,
+            size: offset(c"_size")?,
+        };
+        Some(layout)
+    })
+}
+
+/// Returns the elements of a managed `List<T>` of reference type elements.
+///
+/// # Safety
+///
+/// `list` must be null or a live `List<T>` whose elements have the layout of `T` (an object pointer), and must stay alive and unmodified while the slice is used.
+pub(crate) unsafe fn list_slice<'a, T>(list: ObjPtr) -> &'a [T] {
+    if list.is_null() {
+        return &[];
+    }
+    // Every List<T> of reference types shares one layout, so it is resolved once from the first list seen.
+    let Some(layout) = list_layout(list) else {
+        return &[];
+    };
+    let base = list.cast::<u8>();
+    // SAFETY: the offsets were resolved from the List<T> class; `_items` is an array with at least `_size` elements.
+    unsafe {
+        let items = base.add(layout.items).cast::<ObjPtr>().read();
+        let size = usize::try_from(base.add(layout.size).cast::<i32>().read()).unwrap_or(0);
+        let all = array_slice::<T>(items);
+        all.get(..size).unwrap_or(all)
+    }
+}
+
+/// Returns the live key/value pairs of a `Dictionary<TKey, TValue>` whose keys and values are reference types.
+///
+/// # Safety
+///
+/// `dict` must be null or a live dictionary with reference type keys and values.
+pub(crate) unsafe fn dictionary_pairs(dict: ObjPtr) -> Vec<(ObjPtr, ObjPtr)> {
+    // SAFETY: forwarded from the caller.
+    unsafe { dictionary_pairs_inner(dict) }.unwrap_or_default()
+}
+
+unsafe fn dictionary_pairs_inner(dict: ObjPtr) -> Option<Vec<(ObjPtr, ObjPtr)>> {
+    if dict.is_null() {
+        return None;
+    }
+    let api = api();
+    let field_offset = |class: *mut MonoClass, names: &[&CStr]| {
+        names.iter().find_map(|name| {
+            // SAFETY: `class` is live and `name` is NUL-terminated.
+            let field = unsafe { (api.class_get_field_from_name)(class, name.as_ptr()) };
+            // SAFETY: checked for null; the field belongs to `class`.
+            (!field.is_null()).then(|| unsafe { (api.field_get_offset)(field) } as usize)
+        })
+    };
+
+    // Field names differ between the Mono and .NET Core class libraries, so both spellings are tried.
+    // SAFETY: `dict` is a live dictionary.
+    let dict_class = unsafe { class_of(dict) };
+    let entries_offset = field_offset(dict_class, &[c"_entries", c"entries"])?;
+    let count_offset = field_offset(dict_class, &[c"_count", c"count"])?;
+    let base = dict.cast::<u8>();
+    // SAFETY: the offsets belong to the dictionary class.
+    let (entries, count) = unsafe {
+        (
+            base.add(entries_offset).cast::<ObjPtr>().read(),
+            usize::try_from(base.add(count_offset).cast::<i32>().read()).ok()?,
+        )
+    };
+    if entries.is_null() {
+        return Some(Vec::new());
+    }
+
+    // The entry struct layout is read from the runtime rather than assumed.
+    // SAFETY: `entries` is a live `Entry[]`.
+    let entry_class = unsafe { (api.class_get_element_class)(class_of(entries)) };
+    let value_offset = |names: &[&CStr]| {
+        field_offset(entry_class, names).map(|offset| offset.saturating_sub(OBJECT_HEADER))
+    };
+    let hash = value_offset(&[c"hashCode"])?;
+    let key = value_offset(&[c"key"])?;
+    let value = value_offset(&[c"value"])?;
+    // SAFETY: `entry_class` is the element class of a live array.
+    let stride = usize::try_from(unsafe { (api.class_array_element_size)(entry_class) }).ok()?;
+
+    let entries_base = entries.cast::<u8>();
+    // SAFETY: `entries` is a live array; its length bounds the loop below.
+    let len = unsafe { entries_base.add(ARRAY_LENGTH_OFFSET).cast::<usize>().read() };
+    let pairs = (0..count.min(len))
+        .filter_map(|index| {
+            // SAFETY: `index` is within the array; offsets were resolved from the entry class.
+            unsafe {
+                let entry = entries_base.add(ARRAY_DATA_OFFSET + index * stride);
+                // Free slots have a negative hash code.
+                (entry.add(hash).cast::<i32>().read() >= 0).then(|| {
+                    (
+                        entry.add(key).cast::<ObjPtr>().read(),
+                        entry.add(value).cast::<ObjPtr>().read(),
+                    )
+                })
+            }
+        })
+        .collect();
+    Some(pairs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_keeps_every_error() {
+        assert_eq!(MonoError::collect([Ok(()), Ok(())]), Ok(()));
+        assert_eq!(
+            MonoError::collect([Ok(()), Err(MonoError::NoDomain)]),
+            Err(MonoError::NoDomain)
+        );
+        let nested =
+            MonoError::Multiple(vec![MonoError::NoDomain, MonoError::AssemblyNotFound(c"A")]);
+        let combined =
+            MonoError::collect([Err(nested), Ok(()), Err(MonoError::TypeUnavailable(c"B"))]);
+        assert_eq!(
+            combined,
+            Err(MonoError::Multiple(vec![
+                MonoError::NoDomain,
+                MonoError::AssemblyNotFound(c"A"),
+                MonoError::TypeUnavailable(c"B"),
+            ]))
+        );
+        let text = combined.expect_err("three errors").to_string();
+        assert!(text.starts_with("3 bindings failed:"));
+        assert_eq!(text.lines().count(), 4);
+    }
 }

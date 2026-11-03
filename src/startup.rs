@@ -33,6 +33,7 @@ static SCRIPTS_RUNNING: AtomicBool = AtomicBool::new(false);
 enum StartupError {
     Mono(MonoError),
     Hook(HookError),
+    PlayerLoop(game::player_loop::LoopError),
 }
 
 impl fmt::Display for StartupError {
@@ -40,7 +41,14 @@ impl fmt::Display for StartupError {
         match self {
             Self::Mono(e) => write!(f, "mono: {e}"),
             Self::Hook(e) => write!(f, "hook: {e}"),
+            Self::PlayerLoop(e) => write!(f, "player loop: {e}"),
         }
+    }
+}
+
+impl From<game::player_loop::LoopError> for StartupError {
+    fn from(e: game::player_loop::LoopError) -> Self {
+        Self::PlayerLoop(e)
     }
 }
 
@@ -72,6 +80,17 @@ pub(crate) fn run(module: usize) {
         env!("CARGO_PKG_VERSION")
     );
 
+    match config::create_missing_defaults() {
+        Ok(created) => {
+            if created.app {
+                crate::log_info!("created default app settings file");
+            }
+            if created.profile {
+                crate::log_info!("created default profile");
+            }
+        }
+        Err(e) => crate::log_warn!("failed to create default config files: {e}"),
+    }
     if let Err(e) = config::load_app() {
         crate::log_warn!("failed to read app settings: {e}");
     }
@@ -96,11 +115,13 @@ fn initialize(module: usize) -> Result<(), StartupError> {
     crate::log_info!("waiting for game scripts...");
     wait_for_scripts()?;
 
-    {
+    let loops = {
         let _attached = mono::attach_current_thread()?;
-        game::classes::resolve_all()?;
-    }
-    crate::log_info!("game classes resolved");
+        // Engine and game bindings are independent, so both are resolved and every failure is reported together.
+        MonoError::collect([game::unity::resolve_all(), game::classes::resolve_all()])?;
+        game::player_loop::find()?
+    };
+    crate::log_info!("game classes and player loop resolved");
 
     input::install()?;
 
@@ -122,7 +143,7 @@ fn initialize(module: usize) -> Result<(), StartupError> {
         "graphics hooked (if the menu does not appear, launch the game with -force-d3d11)"
     );
 
-    game::hooks::install()?;
+    game::hooks::install(&loops)?;
     crate::log_info!("game hooks installed");
 
     if config::profile_exists(config::DEFAULT_PROFILE) {
@@ -136,7 +157,7 @@ fn initialize(module: usize) -> Result<(), StartupError> {
 
 /// Blocks until the game calls a managed `Update` method for the first time.
 fn wait_for_scripts() -> Result<(), HookError> {
-    let target = mono::api().runtime_invoke;
+    let target = mono::api().runtime_invoke_ptr;
     if target.is_null() {
         return Err(HookError {
             name: RUNTIME_INVOKE.name(),

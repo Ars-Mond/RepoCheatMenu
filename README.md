@@ -48,12 +48,12 @@ The release is published only if the tag has the form `vMAJOR.MINOR.PATCH`, poin
 
 If the menu does not appear, launch the game with `-force-d3d11`: the overlay renders through Direct3D 11 only.
 
-Files the mod creates in the game folder:
+Files the mod creates in the game folder. On the first launch, missing config files are created with default values; existing files are never overwritten.
 
 | File | Purpose |
 |---|---|
 | `repo_cheat_menu.log` | startup and error log |
-| `repo_cheat_menu.toml` | menu hotkey and language |
+| `repo_cheat_menu.toml` | menu hotkey, language, background dimming and ESP colors |
 | `configs/<name>.toml` | settings profiles; `default` is loaded on startup |
 
 Example profile (missing keys take default values):
@@ -70,31 +70,32 @@ walk_mult = 2
 angle = 90
 ```
 
-## Ported so far
+## Features
 
-- [x] Loading through the `version.dll` proxy
-- [x] Waiting for Mono and the first `Update`, resolving classes by name
-- [x] ImGui menu: tabs, Cyrillic text (system Segoe UI font), English and Russian
-- [x] Rebindable menu hotkey, game input blocking, free cursor
-- [x] TOML profiles: save, load, delete, reset; `default` is loaded automatically
-- [x] Health: godmode, heal to max
-- [x] Movement: infinite stamina, walk/sprint/crouch speed multipliers, infinite jumps, no tumbling
-- [x] Flashlight: intensity, angle, works while crouching
+Menu tabs follow the layout of the original menu. "Host" marks features that work only for the host or in single-player.
 
-## Still to port
+- **Stats**
+  - Health: godmode, heal to max
+  - Movement: infinite stamina, walk/sprint/crouch speed multipliers, infinite jumps, no tumbling from external sources
+  - Grab: high strength (host), unlimited range, no overcharge
+  - Upgrades: apply an upgrade lying in the level to yourself, automatic use per upgrade type
+  - Health packs: apply a medkit lying in the level to yourself
+- **Entities**
+  - Enemies: spawn (host), kill all (host), no grab time limit (host), ESP
+  - Players: ESP, x-ray highlight, tumble / kill / revive the selected player (host), switch voice chat between alive and dead
+- **Vision**: better vision, third person, field of view, flashlight intensity and angle, flashlight while crouching, full dead head battery
+- **Valuables**: ESP within a distance, x-ray highlight, no damage (host), set all prices to zero or maximum (host), extraction points ESP, freeze extraction (host), activate the next extraction point, spawn a valuable with a starting price (host)
+- **Items**: full weapon battery (host), laser sight, spawn items (host)
+- **Level**: change the completed levels count (host), skip to the next level (host), map filter (host)
+- **Miscellaneous**: truck ESP, teleport to truck, unlock or reset cosmetics, remove the cosmetic box limit, cosmetic boxes ESP, teleport the farthest box (host), spawn a cosmetic box (host), set currency (host)
+- **Settings**: language (English, Russian), menu hotkey, background dimming, ESP colors, profiles
 
-- [ ] Grabbing: strength, range, no overcharge
-- [ ] Upgrades and health packs: apply to self, auto-apply
-- [ ] Enemies: spawn, blind, unlimited hold time, kill all
-- [ ] Players: tumble, kill, revive, voice chat
-- [ ] Vision: enhanced vision, third person, FOV, dead head charge
-- [ ] ESP (enemies, players, valuables, extraction points, truck, cosmetic boxes) and chams. Requires a PlayerLoop (`PostLateUpdate`) hook and world-to-screen projection.
-- [ ] Valuables: no damage, zero/max price, spawn
-- [ ] Weapons: battery, laser sight
-- [ ] Items and cosmetics: spawn, unlock, extraction limit
-- [ ] Level: completed level count, next level, map filter, currency, freeze extraction, teleport to truck
-- [ ] ESP colors in settings
-- [ ] Tab icons, upgrade images and the Nunito Sans font
+Differences from the original:
+
+- The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and the system Segoe UI font, ESP icons are simple shapes.
+- X-ray highlighting uses Unity's built-in `Hidden/Internal-Colored` shader instead of the shader from the original asset bundle.
+- The map filter overrides the game's level choice only while at least one map is banned.
+- The "blind enemies" option was already disabled in the original menu and was not ported.
 
 ## Checks
 

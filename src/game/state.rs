@@ -1,0 +1,321 @@
+//! Data exchanged between the Unity main thread and the render thread.
+//!
+//! The render thread never touches managed objects. Instead:
+//! - the main thread publishes a [`GameView`] snapshot and an [`EspFrame`] every frame;
+//! - the UI pushes [`Command`]s, which the main thread executes on its next frame.
+//!
+//! Objects are referred to by opaque [`ObjectId`]s (pointer values). The main thread checks that an id still refers to a live object before using it.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Opaque identity of a managed object, valid only for comparison on the main thread.
+pub(crate) type ObjectId = usize;
+
+/// Upgrade types recognised by the suffix of their item asset name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UpgradeKind {
+    Rest,
+    Jump,
+    Range,
+    SprintSpeed,
+    Stamina,
+    Strength,
+    Launch,
+    Wings,
+    Health,
+    PlayersCount,
+    Climb,
+    HeadBattery,
+}
+
+impl UpgradeKind {
+    /// All kinds, in the order of [`crate::settings::UpgradeSettings::flags_mut`].
+    pub(crate) const ALL: [UpgradeKind; 12] = [
+        UpgradeKind::Rest,
+        UpgradeKind::Jump,
+        UpgradeKind::Range,
+        UpgradeKind::SprintSpeed,
+        UpgradeKind::Stamina,
+        UpgradeKind::Strength,
+        UpgradeKind::Launch,
+        UpgradeKind::Wings,
+        UpgradeKind::Health,
+        UpgradeKind::PlayersCount,
+        UpgradeKind::Climb,
+        UpgradeKind::HeadBattery,
+    ];
+
+    /// Suffix of the item asset name that identifies the kind.
+    fn suffix(self) -> &'static str {
+        match self {
+            UpgradeKind::Rest => "Rest",
+            UpgradeKind::Jump => "Jump",
+            UpgradeKind::Range => "Range",
+            UpgradeKind::SprintSpeed => "Speed",
+            UpgradeKind::Stamina => "Energy",
+            UpgradeKind::Strength => "Strength",
+            UpgradeKind::Launch => "Launch",
+            UpgradeKind::Wings => "Wings",
+            UpgradeKind::Health => "Health",
+            UpgradeKind::PlayersCount => "Count",
+            UpgradeKind::Climb => "Climb",
+            UpgradeKind::HeadBattery => "Battery",
+        }
+    }
+
+    /// Recognises an upgrade by its item asset name.
+    pub(crate) fn from_asset_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| name.ends_with(kind.suffix()))
+    }
+
+    /// Position in [`UpgradeKind::ALL`].
+    pub(crate) fn index(self) -> usize {
+        Self::ALL.iter().position(|&k| k == self).unwrap_or(0)
+    }
+}
+
+/// Medkit sizes recognised by the suffix of their item asset name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HealthPackKind {
+    Small,
+    Medium,
+    Large,
+}
+
+impl HealthPackKind {
+    /// Recognises a medkit by its item asset name.
+    pub(crate) fn from_asset_name(name: &str) -> Option<Self> {
+        [Self::Small, Self::Medium, Self::Large]
+            .into_iter()
+            .find(|kind| {
+                name.ends_with(match kind {
+                    Self::Small => "Small",
+                    Self::Medium => "Medium",
+                    Self::Large => "Large",
+                })
+            })
+    }
+}
+
+/// Cosmetic box rarities, by index in `ValuableDirector.cosmeticWorldObjectSetups`.
+pub(crate) const COSMETIC_RARITIES: usize = 4;
+
+/// A usable item lying in the level (upgrade or medkit).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UsableItem<K> {
+    pub(crate) id: ObjectId,
+    pub(crate) kind: Option<K>,
+    /// Already switched on, so it cannot be used again.
+    pub(crate) used: bool,
+}
+
+/// A player in the lobby.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PlayerInfo {
+    pub(crate) id: ObjectId,
+    pub(crate) name: String,
+    pub(crate) dead: bool,
+    pub(crate) disabled: bool,
+}
+
+/// A level in the run rotation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LevelInfo {
+    pub(crate) name: String,
+    pub(crate) banned: bool,
+}
+
+/// Snapshot of the game state shown by the menu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct GameView {
+    /// A level is being played (not a menu or lobby).
+    pub(crate) in_game: bool,
+    /// This client is neither the host nor in single-player.
+    pub(crate) is_client: bool,
+    /// `(health, max_health)` of the local player while alive.
+    pub(crate) local_health: Option<(i32, i32)>,
+    pub(crate) local_dead: bool,
+    pub(crate) players: Vec<PlayerInfo>,
+    /// Whether the local voice chat uses the dead players mixer, once the voice chat is ready.
+    pub(crate) voice_dead_mixer: Option<bool>,
+    pub(crate) upgrades: Vec<UsableItem<UpgradeKind>>,
+    pub(crate) health_packs: Vec<UsableItem<HealthPackKind>>,
+    pub(crate) enemy_names: Vec<String>,
+    pub(crate) item_names: Vec<String>,
+    pub(crate) valuable_names: Vec<String>,
+    pub(crate) levels: Vec<LevelInfo>,
+    pub(crate) levels_completed: Option<i32>,
+    pub(crate) currency: Option<i32>,
+    /// Whether an extraction point is currently active, while a round is running.
+    pub(crate) extraction_active: Option<bool>,
+    pub(crate) truck_available: bool,
+}
+
+/// Screen-space rectangle in game pixels, origin at the top left.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ScreenRect {
+    pub(crate) min: [f32; 2],
+    pub(crate) max: [f32; 2],
+}
+
+/// One ESP marker.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum EspMarker {
+    Enemy {
+        rect: ScreenRect,
+        name: String,
+        health: i32,
+        max_health: i32,
+    },
+    Player {
+        rect: ScreenRect,
+        name: String,
+        health: i32,
+        max_health: i32,
+        dead: bool,
+    },
+    Valuable {
+        pos: [f32; 2],
+        name: String,
+        value: f32,
+    },
+    Extraction {
+        pos: [f32; 2],
+        active: bool,
+        completed: bool,
+    },
+    Truck {
+        pos: [f32; 2],
+    },
+    CosmeticBox {
+        pos: [f32; 2],
+        rarity: i32,
+        distance: f32,
+    },
+}
+
+/// ESP markers of one frame, sorted from the farthest to the nearest so nearer markers are drawn on top.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct EspFrame {
+    /// Game screen size the coordinates refer to.
+    pub(crate) screen: [f32; 2],
+    pub(crate) markers: Vec<EspMarker>,
+}
+
+/// An action requested by the UI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    HealToMax,
+    ApplyUpgrade(ObjectId),
+    ApplyHealthPack(ObjectId),
+    SpawnEnemy(usize),
+    KillAllEnemies,
+    TumblePlayer(ObjectId),
+    KillPlayer(ObjectId),
+    RevivePlayer(ObjectId),
+    /// Switches the local voice chat to the dead (`true`) or alive (`false`) players mixer.
+    SetVoiceChat {
+        dead: bool,
+    },
+    ValuablesToZero,
+    ValuablesToMax,
+    SpawnValuable {
+        index: usize,
+        value: i32,
+    },
+    ActivateNextExtraction,
+    SpawnItem(usize),
+    AddLevelsCompleted(i32),
+    NextLevel,
+    ToggleLevelBan(usize),
+    TeleportToTruck,
+    UnlockAllCosmetics,
+    ResetCosmetics,
+    TeleportFarthestBox,
+    SpawnCosmeticBox(usize),
+    SetCurrency(i32),
+}
+
+static COMMANDS: Mutex<Vec<Command>> = Mutex::new(Vec::new());
+static VIEW: Mutex<Option<Arc<GameView>>> = Mutex::new(None);
+static ESP: Mutex<Option<Arc<EspFrame>>> = Mutex::new(None);
+
+/// Queues a command for the main thread.
+pub(crate) fn push_command(command: Command) {
+    COMMANDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(command);
+}
+
+/// Takes all queued commands.
+pub(crate) fn take_commands() -> Vec<Command> {
+    std::mem::take(&mut *COMMANDS.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Publishes a new game snapshot.
+pub(crate) fn publish_view(view: GameView) {
+    *VIEW.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(view));
+}
+
+/// Returns the latest game snapshot.
+pub(crate) fn view() -> Arc<GameView> {
+    VIEW.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .unwrap_or_default()
+}
+
+/// Publishes the ESP markers of a frame.
+pub(crate) fn publish_esp(frame: EspFrame) {
+    *ESP.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(frame));
+}
+
+/// Returns the latest ESP markers.
+pub(crate) fn esp() -> Arc<EspFrame> {
+    ESP.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_kinds_match_asset_names() {
+        assert_eq!(
+            UpgradeKind::from_asset_name("Item Upgrade Player Energy"),
+            Some(UpgradeKind::Stamina)
+        );
+        assert_eq!(
+            UpgradeKind::from_asset_name("Item Upgrade Map Player Count"),
+            Some(UpgradeKind::PlayersCount)
+        );
+        assert_eq!(
+            UpgradeKind::from_asset_name("Item Upgrade Death Head Battery"),
+            Some(UpgradeKind::HeadBattery)
+        );
+        assert_eq!(UpgradeKind::from_asset_name("Item Something"), None);
+        assert_eq!(UpgradeKind::HeadBattery.index(), 11);
+    }
+
+    #[test]
+    fn health_pack_kinds_match_asset_names() {
+        assert_eq!(
+            HealthPackKind::from_asset_name("Item Health Pack Large"),
+            Some(HealthPackKind::Large)
+        );
+        assert_eq!(HealthPackKind::from_asset_name("Item Health Pack"), None);
+    }
+
+    #[test]
+    fn commands_are_taken_once() {
+        push_command(Command::NextLevel);
+        assert_eq!(take_commands(), vec![Command::NextLevel]);
+        assert!(take_commands().is_empty());
+    }
+}
