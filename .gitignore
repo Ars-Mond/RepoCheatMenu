@@ -8,6 +8,9 @@ repo_cheat_menu.log
 repo_cheat_menu.toml
 /configs/
 
+# Game assemblies kept locally for decompilation; they belong to the game and are not redistributed
+/disasm/
+
 # IDEs and editors
 .idea/
 .vscode/
