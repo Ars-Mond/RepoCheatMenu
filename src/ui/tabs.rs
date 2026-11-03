@@ -12,7 +12,9 @@ use crate::game::state::{
     COSMETIC_RARITIES, Command, GameView, HealthPackKind, ObjectId, UpgradeKind, UsableItem,
     push_command,
 };
-use crate::settings::{self, CheatSettings, EspColors, Language};
+use crate::settings::{
+    self, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes, Language,
+};
 
 /// Share of the column width given to sliders and other labelled widgets; the rest is left for the label.
 const ITEM_WIDTH_SHARE: f32 = 0.55;
@@ -114,6 +116,23 @@ impl TabContext<'_> {
             .build();
     }
 
+    /// A combo choosing how a group is shown through walls.
+    fn esp_mode(&self, id: &str, mode: &mut EspMode) {
+        let names: Vec<&str> = EspMode::ALL
+            .iter()
+            .map(|m| self.t(esp_mode_label(*m)))
+            .collect();
+        let mut index = EspMode::ALL.iter().position(|m| m == mode).unwrap_or(0);
+        if self
+            .ui
+            .combo_simple_string(format!("{}{id}", self.t(Text::Esp)), &mut index, &names)
+        {
+            if let Some(&selected) = EspMode::ALL.get(index) {
+                *mode = selected;
+            }
+        }
+    }
+
     /// An integer slider whose value is shown as `display`.
     fn slider(&self, label: Text, min: i32, max: i32, value: &mut i32, display: &str) {
         self.ui
@@ -160,6 +179,17 @@ fn default_or(ctx: &TabContext<'_>, is_default: bool, value: impl FnOnce() -> St
         ctx.t(Text::Default).to_owned()
     } else {
         value()
+    }
+}
+
+fn esp_mode_label(mode: EspMode) -> Text {
+    match mode {
+        EspMode::Off => Text::EspOff,
+        EspMode::Text => Text::EspLabel,
+        EspMode::Box => Text::EspBox,
+        EspMode::TextBox => Text::EspLabelBox,
+        EspMode::XRay => Text::EspXRay,
+        EspMode::TextXRay => Text::EspLabelXRay,
     }
 }
 
@@ -357,7 +387,7 @@ pub(super) fn entities(menu: &mut Menu, ctx: &mut TabContext<'_>) {
             ctx.tooltip(Text::HostOnly);
             let mut enemies = ctx.cheat.enemies;
             ctx.host_checkbox(Text::NoGrabLimit, &mut enemies.no_grab_max_time);
-            ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut enemies.esp);
+            ctx.esp_mode("###enemy_esp", &mut enemies.esp_mode);
             ctx.cheat.enemies = enemies;
         },
         |ctx, menu| {
@@ -366,8 +396,9 @@ pub(super) fn entities(menu: &mut Menu, ctx: &mut TabContext<'_>) {
             if !ctx.section(Text::Players) {
                 return;
             }
-            ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut ctx.cheat.players.esp);
-            ui.checkbox(ctx.t(Text::XrayHighlight), &mut ctx.cheat.players.chams);
+            let mut esp = ctx.cheat.players.esp_mode;
+            ctx.esp_mode("###player_esp", &mut esp);
+            ctx.cheat.players.esp_mode = esp;
 
             // A selection that left the lobby falls back to the first player.
             let mut index = menu
@@ -492,7 +523,7 @@ pub(super) fn valuables(menu: &mut Menu, ctx: &mut TabContext<'_>) {
             let ui = ctx.ui;
             let mut valuables = ctx.cheat.valuables;
             if ctx.section(Text::Visuals) {
-                ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut valuables.esp);
+                ctx.esp_mode("###valuable_esp", &mut valuables.esp_mode);
                 ctx.tooltip(Text::WithinSelectedDistance);
                 let display = format!("{} {}", valuables.esp_distance, ctx.t(Text::Meters));
                 ctx.slider(
@@ -502,8 +533,6 @@ pub(super) fn valuables(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                     &mut valuables.esp_distance,
                     &display,
                 );
-                ui.checkbox(ctx.t(Text::XrayHighlight), &mut valuables.chams);
-                ctx.tooltip(Text::NotAllHighlighted);
             }
             if ctx.section(Text::Value) {
                 ctx.host_checkbox(Text::NoDamageValuables, &mut valuables.unbreakable);
@@ -783,23 +812,56 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
 
     if ctx.section(Text::EspColors) {
         let colors = &mut app.esp_colors;
-        for (label, color) in [
-            (Text::ColorEnemies, &mut colors.enemies),
-            (Text::ColorPlayers, &mut colors.players),
-            (Text::ColorValuables, &mut colors.valuables),
-            (Text::ColorExtractionActive, &mut colors.extraction_active),
+        let sizes = &mut app.esp_text_sizes;
+        // Groups with text labels get a size slider right under their color.
+        let groups: [(Text, &mut [f32; 4], Option<&mut f32>); 6] = [
+            (
+                Text::ColorEnemies,
+                &mut colors.enemies,
+                Some(&mut sizes.enemies),
+            ),
+            (
+                Text::ColorPlayers,
+                &mut colors.players,
+                Some(&mut sizes.players),
+            ),
+            (
+                Text::ColorValuables,
+                &mut colors.valuables,
+                Some(&mut sizes.valuables),
+            ),
+            (
+                Text::ColorExtractionActive,
+                &mut colors.extraction_active,
+                None,
+            ),
             (
                 Text::ColorExtractionInactive,
                 &mut colors.extraction_inactive,
+                None,
             ),
-            (Text::ColorTruck, &mut colors.truck),
-        ] {
+            (Text::ColorTruck, &mut colors.truck, None),
+        ];
+        for (index, (label, color, size)) in groups.into_iter().enumerate() {
             ui.color_edit4_config(ctx.t(label), color)
                 .inputs(false)
                 .build();
+            if let Some(size) = size {
+                let _id = ui.push_id_usize(index);
+                ui.indent();
+                ui.slider_config(
+                    ctx.t(Text::LabelSize),
+                    *ESP_TEXT_SIZE_RANGE.start(),
+                    *ESP_TEXT_SIZE_RANGE.end(),
+                )
+                .display_format("%.0f px")
+                .build(size);
+                ui.unindent();
+            }
         }
         if ctx.wide_button(ctx.t(Text::ResetColors), true) {
             *colors = EspColors::DEFAULT;
+            *sizes = EspTextSizes::DEFAULT;
         }
     }
 
@@ -809,6 +871,7 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         current.language = app.language;
         current.darken_background = app.darken_background;
         current.esp_colors = app.esp_colors;
+        current.esp_text_sizes = app.esp_text_sizes;
         settings::set_app(current);
         save_app_settings();
     }

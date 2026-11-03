@@ -341,6 +341,15 @@ mod tests {
     }
 
     #[test]
+    fn profiles_with_old_esp_flags_still_load() {
+        let old = "[enemies]\nesp = true\nno_grab_max_time = true\n\n[players]\nesp = true\nchams = true\n\n[valuables]\nesp = true\nchams = true\nesp_distance = 80\n";
+        let profile = parse_profile(old).expect("old boolean ESP keys are ignored");
+        assert!(profile.enemies.no_grab_max_time);
+        assert_eq!(profile.valuables.esp_distance, 80);
+        assert_eq!(profile.players.esp_mode, crate::settings::EspMode::Off);
+    }
+
+    #[test]
     fn unknown_keys_are_ignored() {
         let parsed = parse_profile(
             "[health]\ngodmode = true\nremoved_feature = 1\n\n[esp]\nenemies = true\n",

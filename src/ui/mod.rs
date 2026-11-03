@@ -157,15 +157,18 @@ impl ImguiRenderLoop for Menu {
         io.mouse_draw_cursor = false;
         io.config_flags |= ConfigFlags::NO_MOUSE_CURSOR_CHANGE;
 
-        ctx.fonts().add_font(&[FontSource::TtfData {
-            data: FONT_DATA,
-            size_pixels: FONT_SIZE,
-            config: Some(FontConfig {
-                // Latin, Latin-1 (includes `°`) and Cyrillic.
-                glyph_ranges: FontGlyphRanges::cyrillic(),
-                ..FontConfig::default()
-            }),
-        }]);
+        // The first font is the interface default; the second, larger one is scaled down for ESP labels so they stay sharp at any configured size.
+        for size_pixels in [FONT_SIZE, esp::FONT_SIZE] {
+            ctx.fonts().add_font(&[FontSource::TtfData {
+                data: FONT_DATA,
+                size_pixels,
+                config: Some(FontConfig {
+                    // Latin, Latin-1 (includes `°`) and Cyrillic.
+                    glyph_ranges: FontGlyphRanges::cyrillic(),
+                    ..FontConfig::default()
+                }),
+            }]);
+        }
         crate::log_info!("ImGui context initialized");
     }
 
@@ -182,7 +185,7 @@ impl ImguiRenderLoop for Menu {
         let app = settings::app();
         let visible = MENU_VISIBLE.load(Ordering::Acquire);
 
-        esp::draw(ui, &state::esp(), &app.esp_colors);
+        esp::draw(ui, &state::esp(), &app.esp_colors, &app.esp_text_sizes);
         if !visible {
             return;
         }

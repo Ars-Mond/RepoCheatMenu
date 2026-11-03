@@ -18,12 +18,13 @@ use super::classes::{
 };
 use super::state::{
     self, COSMETIC_RARITIES, Command, EspFrame, EspMarker, GameView, HealthPackKind, LevelInfo,
-    ObjectId, PlayerInfo, ScreenRect, UpgradeKind, UsableItem,
+    MarkerParts, ObjectId, PlayerInfo, ScreenRect, UpgradeKind, UsableItem,
 };
 use super::unity::{
     self, Behaviour, Bounds, CallError, CallResult, Camera, Collider, Color, CommandBuffer,
     Component, GameObject, LineRenderer, Material, MeshRenderer, Object, PhotonNetwork, Physics,
-    Quaternion, RaycastHit, RaycastHitClass, Renderer, Screen, Shader, Transform, Vector3, require,
+    Quaternion, RaycastHit, RaycastHitClass, Renderer, Screen, Shader, SkinnedMeshRenderer,
+    Transform, Vector3, require,
 };
 use crate::mono::{self, MonoBool, ObjPtr};
 use crate::settings::{self, CheatSettings};
@@ -590,9 +591,9 @@ fn trace_status(status: Status) {
 }
 
 fn esp_enabled(cheat: &CheatSettings) -> bool {
-    cheat.enemies.esp
-        || cheat.players.esp
-        || cheat.valuables.esp
+    cheat.enemies.esp_mode.markers()
+        || cheat.players.esp_mode.markers()
+        || cheat.valuables.esp_mode.markers()
         || cheat.extraction.esp
         || cheat.truck.esp
         || cheat.cosmetics.boxes_esp
@@ -1400,11 +1401,16 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
     let projector = Projector::new(camera)?;
 
     let mut markers: Vec<(f32, EspMarker)> = Vec::new();
-    if cheat.enemies.esp {
-        collect_enemies(&projector, &mut markers)?;
+    if cheat.enemies.esp_mode.markers() {
+        collect_enemies(&projector, cheat.enemies.esp_mode.into(), &mut markers)?;
     }
-    if cheat.valuables.esp {
-        collect_valuables(&projector, cheat.valuables.esp_distance, &mut markers)?;
+    if cheat.valuables.esp_mode.markers() {
+        collect_valuables(
+            &projector,
+            cheat.valuables.esp_mode.into(),
+            cheat.valuables.esp_distance,
+            &mut markers,
+        )?;
     }
     if cheat.extraction.esp {
         collect_extraction_points(&projector, &mut markers)?;
@@ -1412,8 +1418,8 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
     if cheat.truck.esp {
         collect_truck(&projector, &mut markers)?;
     }
-    if cheat.players.esp {
-        collect_players(&projector, &mut markers)?;
+    if cheat.players.esp_mode.markers() {
+        collect_players(&projector, cheat.players.esp_mode.into(), &mut markers)?;
     }
     if cheat.cosmetics.boxes_esp {
         collect_cosmetic_boxes(&projector, &mut markers)?;
@@ -1426,7 +1432,11 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
     })
 }
 
-fn collect_enemies(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> CallResult<()> {
+fn collect_enemies(
+    projector: &Projector,
+    parts: MarkerParts,
+    out: &mut Vec<(f32, EspMarker)>,
+) -> CallResult<()> {
     // SAFETY: the static field address was resolved at startup.
     let Some(director) = (unsafe { read_static(EnemyDirector::instance()) }).non_null() else {
         return Ok(());
@@ -1441,7 +1451,11 @@ fn collect_enemies(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> Ca
         let Some(enemy) = enemy.non_null().filter(|_| spawned) else {
             continue;
         };
-        keep_marker("ESP enemy", enemy_marker(projector, parent, enemy), out);
+        keep_marker(
+            "ESP enemy",
+            enemy_marker(projector, parent, enemy, parts),
+            out,
+        );
     }
     Ok(())
 }
@@ -1463,6 +1477,7 @@ fn enemy_marker(
     projector: &Projector,
     parent: EnemyParent,
     enemy: Enemy,
+    parts: MarkerParts,
 ) -> CallResult<Option<(f32, EspMarker)>> {
     let distance = projector
         .camera_pos
@@ -1515,6 +1530,7 @@ fn enemy_marker(
         distance,
         EspMarker::Enemy {
             rect,
+            parts,
             name,
             health: current,
             max_health: max,
@@ -1524,6 +1540,7 @@ fn enemy_marker(
 
 fn collect_valuables(
     projector: &Projector,
+    parts: MarkerParts,
     max_distance: i32,
     out: &mut Vec<(f32, EspMarker)>,
 ) -> CallResult<()> {
@@ -1540,7 +1557,7 @@ fn collect_valuables(
         };
         keep_marker(
             "ESP valuable",
-            valuable_marker(projector, valuable, max_distance),
+            valuable_marker(projector, valuable, parts, max_distance),
             out,
         );
     }
@@ -1550,23 +1567,35 @@ fn collect_valuables(
 fn valuable_marker(
     projector: &Projector,
     valuable: ValuableObject,
+    parts: MarkerParts,
     max_distance: f32,
 ) -> CallResult<Option<(f32, EspMarker)>> {
-    if !Behaviour::is_enabled(valuable.0)? {
+    let Some(distance) = valuable_distance(projector.camera_pos, valuable, max_distance)? else {
         return Ok(None);
-    }
-    let distance = projector
-        .camera_pos
-        .distance(Component::transform_of(valuable.0)?.position()?);
-    if !(2.0..=max_distance).contains(&distance) {
-        return Ok(None);
-    }
+    };
     // SAFETY: `valuable` is live; the grab object field holds null or a live object.
     let Some(grab) = (unsafe { read(valuable.phys_grab_object()) }).non_null() else {
         return Ok(None);
     };
     // SAFETY: `grab` is live.
-    let Some(pos) = projector.point(unsafe { read(grab.mid_point()) })? else {
+    let (mid, center, size) = unsafe {
+        (
+            read(grab.mid_point()),
+            read(grab.center_point()),
+            read(grab.bounding_box()),
+        )
+    };
+    let rect = if parts.boxed {
+        projector.rect(&Bounds::from_size(center, size))?
+    } else {
+        None
+    };
+    let pos = projector.point(mid)?;
+    // A box is shown while it overlaps the screen; a label alone needs its anchor on screen.
+    let Some(pos) = pos
+        .or_else(|| rect.map(|r| [(r.min[0] + r.max[0]) / 2.0, r.min[1]]))
+        .filter(|_| rect.is_some() || parts.text && pos.is_some())
+    else {
         return Ok(None);
     };
     let raw_name = Object::name_of(valuable.0)?.unwrap_or_default();
@@ -1580,11 +1609,26 @@ fn valuable_marker(
         distance,
         EspMarker::Valuable {
             pos,
+            rect,
+            parts,
             name,
             // SAFETY: `valuable` is live.
             value: unsafe { read(valuable.dollar_value_current()) },
         },
     )))
+}
+
+/// Returns the distance to a valuable if it is enabled and within the ESP distance of the camera (and not right next to it).
+fn valuable_distance(
+    camera_pos: Vector3,
+    valuable: ValuableObject,
+    max_distance: f32,
+) -> CallResult<Option<f32>> {
+    if !Behaviour::is_enabled(valuable.0)? {
+        return Ok(None);
+    }
+    let distance = camera_pos.distance(Component::transform_of(valuable.0)?.position()?);
+    Ok((2.0..=max_distance).contains(&distance).then_some(distance))
 }
 
 fn collect_extraction_points(
@@ -1683,7 +1727,11 @@ fn collect_cosmetic_boxes(
     Ok(())
 }
 
-fn collect_players(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> CallResult<()> {
+fn collect_players(
+    projector: &Projector,
+    parts: MarkerParts,
+    out: &mut Vec<(f32, EspMarker)>,
+) -> CallResult<()> {
     for player in players() {
         let Some(player) = player.non_null() else {
             continue;
@@ -1692,7 +1740,7 @@ fn collect_players(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> Ca
         if flag(unsafe { read(player.is_local()) }) {
             continue;
         }
-        keep_marker("ESP player", player_marker(projector, player), out);
+        keep_marker("ESP player", player_marker(projector, player, parts), out);
     }
     Ok(())
 }
@@ -1700,6 +1748,7 @@ fn collect_players(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> Ca
 fn player_marker(
     projector: &Projector,
     player: PlayerAvatar,
+    parts: MarkerParts,
 ) -> CallResult<Option<(f32, EspMarker)>> {
     let distance = projector
         .camera_pos
@@ -1742,6 +1791,7 @@ fn player_marker(
                 distance,
                 EspMarker::Player {
                     rect,
+                    parts,
                     name,
                     health: 0,
                     max_health: 0,
@@ -1798,6 +1848,7 @@ fn player_marker(
         distance,
         EspMarker::Player {
             rect,
+            parts,
             name,
             health: current,
             max_health: max,
@@ -1807,66 +1858,86 @@ fn player_marker(
 }
 
 /// Materials and the command buffer used for x-ray highlighting.
+#[derive(Clone, Copy)]
 struct Chams {
     buffer: CommandBuffer,
-    valuables: Material,
+    enemies: Material,
     players: Material,
     heads: Material,
+    valuables: Material,
 }
 
-static CHAMS: OnceLock<Option<(usize, usize, usize, usize)>> = OnceLock::new();
+static CHAMS: OnceLock<Option<[usize; 5]>> = OnceLock::new();
 /// Camera that the command buffer was attached to.
 static CHAMS_CAMERA: AtomicUsize = AtomicUsize::new(0);
 
-/// Built-in shader that renders a flat color and exposes depth test and culling as properties.
+/// Built-in shader that renders a flat color and exposes depth test, culling and blending as properties.
 const CHAMS_SHADER: &str = "Hidden/Internal-Colored";
 /// `CompareFunction.Always`: draw through walls.
 const Z_TEST_ALWAYS: i32 = 8;
+/// `BlendMode.SrcAlpha`.
+const BLEND_SRC_ALPHA: i32 = 5;
+/// `BlendMode.OneMinusSrcAlpha`.
+const BLEND_ONE_MINUS_SRC_ALPHA: i32 = 10;
+/// Color of the heads of dead players.
+const DEAD_HEAD_COLOR: [f32; 4] = [84.0 / 255.0, 84.0 / 255.0, 84.0 / 255.0, 1.0];
 
 fn chams() -> Option<Chams> {
     let ids = CHAMS.get_or_init(|| match create_chams() {
-        Ok(chams) => Some((
-            chams.buffer.0 as usize,
-            chams.valuables.0 as usize,
-            chams.players.0 as usize,
-            chams.heads.0 as usize,
-        )),
+        Ok(chams) => Some(
+            [
+                chams.buffer.0,
+                chams.enemies.0,
+                chams.players.0,
+                chams.heads.0,
+                chams.valuables.0,
+            ]
+            .map(|object| object as usize),
+        ),
         Err(error) => {
-            report("chams setup", error);
+            report("x-ray setup", error);
             None
         }
     });
-    ids.map(|(buffer, valuables, players, heads)| Chams {
+    ids.map(|[buffer, enemies, players, heads, valuables]| Chams {
         buffer: CommandBuffer(buffer as ObjPtr),
-        valuables: Material(valuables as ObjPtr),
+        enemies: Material(enemies as ObjPtr),
         players: Material(players as ObjPtr),
         heads: Material(heads as ObjPtr),
+        valuables: Material(valuables as ObjPtr),
     })
 }
 
 fn create_chams() -> CallResult<Chams> {
     let shader = Shader::find_by_name(CHAMS_SHADER)?;
-    let material = |color: [f32; 4]| -> CallResult<Material> {
+    let material = || -> CallResult<Material> {
         let material = Material::create(shader)?;
-        material.set_main_color(Color::from(color))?;
         material.set_int_property("_ZTest", Z_TEST_ALWAYS)?;
         material.set_int_property("_ZWrite", 0)?;
         material.set_int_property("_Cull", 0)?;
+        // Alpha blending makes the alpha channel of the ESP colors work as transparency.
+        material.set_int_property("_SrcBlend", BLEND_SRC_ALPHA)?;
+        material.set_int_property("_DstBlend", BLEND_ONE_MINUS_SRC_ALPHA)?;
         Ok(material)
     };
-    let grey = 84.0 / 255.0;
-    Ok(Chams {
+    let chams = Chams {
         buffer: CommandBuffer::create()?,
-        valuables: material([1.0, 1.0, 0.9, 1.0])?,
-        players: material([0.0, 1.0, 0.0, 1.0])?,
-        heads: material([grey, grey, grey, 1.0])?,
-    })
+        enemies: material()?,
+        players: material()?,
+        heads: material()?,
+        valuables: material()?,
+    };
+    chams.heads.set_main_color(Color::from(DEAD_HEAD_COLOR))?;
+    Ok(chams)
 }
 
 /// Records x-ray highlighting for the main camera before it renders.
 pub(crate) fn on_pre_render(camera: Camera) {
     let cheat = settings::cheat();
-    let wanted = cheat.valuables.chams || cheat.players.chams;
+    let enemies = cheat.enemies.esp_mode.xray();
+    let players = cheat.players.esp_mode.xray();
+    let valuables = cheat.valuables.esp_mode.xray();
+    let wanted = enemies || players || valuables;
     // Resources are created lazily, the first time highlighting is wanted.
     if !wanted && CHAMS.get().is_none() {
         return;
@@ -1879,25 +1950,64 @@ pub(crate) fn on_pre_render(camera: Camera) {
         if camera.0.is_null() || main != Some(camera) || !is_in_game() {
             return Ok(());
         }
-        let Some(chams) = chams() else { return Ok(()) };
+        let Some(chams) = chams() else {
+            return Ok(());
+        };
+        // The buffer stays attached, so it is cleared every frame even when highlighting is off.
         chams.buffer.clear_all()?;
         if CHAMS_CAMERA.swap(camera.0 as usize, Ordering::Relaxed) != camera.0 as usize {
             camera.add_buffer(unity::CameraEvent::after_everything(), chams.buffer)?;
         }
-        if cheat.valuables.chams {
-            draw_valuable_chams(&chams)?;
+        if !wanted {
+            return Ok(());
         }
-        if cheat.players.chams {
+        // Colors follow the ESP colors from the settings, so they are refreshed every frame.
+        let colors = settings::app().esp_colors;
+        if valuables {
+            chams
+                .valuables
+                .set_main_color(Color::from(colors.valuables))?;
+            // The setting is clamped to 5..=500, so the conversion is exact.
+            let max_distance = cheat.valuables.esp_distance as f32;
+            let camera_pos = Component::transform_of(camera.0)?.position()?;
+            draw_valuable_chams(&chams, camera_pos, max_distance)?;
+        }
+        if enemies {
+            chams.enemies.set_main_color(Color::from(colors.enemies))?;
+            draw_enemy_chams(&chams)?;
+        }
+        if players {
+            chams.players.set_main_color(Color::from(colors.players))?;
             draw_player_chams(&chams)?;
         }
         Ok(())
     })();
     if let Err(error) = result {
-        report("chams", error);
+        report("x-ray", error);
     }
 }
 
-fn draw_valuable_chams(chams: &Chams) -> CallResult<()> {
+/// Records every renderer of `types` under `root` with `material`; without `include_inactive`, disabled renderers are skipped.
+fn draw_renderers(
+    chams: &Chams,
+    root: ObjPtr,
+    types: &[ObjPtr],
+    include_inactive: bool,
+    material: Material,
+) -> CallResult<()> {
+    for &ty in types {
+        let renderers = Component::components_in_children_of(root, ty, include_inactive)?;
+        // SAFETY: the array holds renderer components and is copied before the next managed call.
+        for renderer in unsafe { array::<ObjPtr>(renderers) } {
+            if !renderer.is_null() && (include_inactive || Renderer::is_enabled(renderer)?) {
+                chams.buffer.draw(renderer, material)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn draw_valuable_chams(chams: &Chams, camera_pos: Vector3, max_distance: f32) -> CallResult<()> {
     // SAFETY: the static field address was resolved at startup.
     let Some(director) = (unsafe { read_static(ValuableDirector::instance()) }).non_null() else {
         return Ok(());
@@ -1907,15 +2017,49 @@ fn draw_valuable_chams(chams: &Chams) -> CallResult<()> {
         let Some(valuable) = valuable.non_null() else {
             continue;
         };
-        if !Behaviour::is_enabled(valuable.0)? {
+        let result = (|| {
+            if valuable_distance(camera_pos, valuable, max_distance)?.is_none() {
+                return Ok(());
+            }
+            // The first child holds the model; inactive parts are included, as in the original menu.
+            let model = Component::transform_of(valuable.0)?.child(0)?;
+            draw_renderers(
+                chams,
+                model.0,
+                &[MeshRenderer::type_object()],
+                true,
+                chams.valuables,
+            )
+        })();
+        if let Err(error) = result {
+            report("x-ray valuable", error);
+        }
+    }
+    Ok(())
+}
+
+fn draw_enemy_chams(chams: &Chams) -> CallResult<()> {
+    // SAFETY: the static field address was resolved at startup.
+    let Some(director) = (unsafe { read_static(EnemyDirector::instance()) }).non_null() else {
+        return Ok(());
+    };
+    let types = [
+        MeshRenderer::type_object(),
+        SkinnedMeshRenderer::type_object(),
+    ];
+    // SAFETY: `director` is live; the list holds EnemyParent objects.
+    for parent in unsafe { list::<EnemyParent>(read(director.enemies_spawned())) } {
+        let Some(parent) = parent.non_null() else {
+            continue;
+        };
+        // SAFETY: `parent` is live; the enemy field holds null or a live Enemy.
+        let (spawned, enemy) = unsafe { (flag(read(parent.spawned())), read(parent.enemy())) };
+        if !spawned || enemy.0.is_null() {
             continue;
         }
-        let model = Component::transform_of(valuable.0)?.child(0)?;
-        let renderers =
-            Component::components_in_children_of(model.0, MeshRenderer::type_object(), true)?;
-        // SAFETY: the array holds MeshRenderer components and is read before the next managed call.
-        for renderer in unsafe { array::<ObjPtr>(renderers) } {
-            chams.buffer.draw(renderer, chams.valuables)?;
+        // The whole enemy hierarchy hangs under its parent object; hidden parts are skipped.
+        if let Err(error) = draw_renderers(chams, parent.0, &types, false, chams.enemies) {
+            report("x-ray enemy", error);
         }
     }
     Ok(())
@@ -1926,38 +2070,45 @@ fn draw_player_chams(chams: &Chams) -> CallResult<()> {
         let Some(player) = player.non_null() else {
             continue;
         };
-        // SAFETY: `player` is in the live player list; nested fields hold null or live objects.
-        let (local, dead, disabled) = unsafe {
-            (
-                flag(read(player.is_local())),
-                flag(read(player.dead_set())),
-                flag(read(player.is_disabled())),
-            )
-        };
-        if local {
-            continue;
+        if let Err(error) = draw_one_player_chams(chams, player) {
+            report("x-ray player", error);
         }
-        if dead {
-            // SAFETY: `player` is live.
-            let Some(head) = (unsafe { read(player.player_death_head()) }).non_null() else {
-                continue;
-            };
-            if Behaviour::is_enabled(head.0)? {
-                // SAFETY: `head` is live; the list holds MeshRenderer components.
-                for renderer in unsafe { list::<ObjPtr>(read(head.mesh_renderers())) } {
-                    chams.buffer.draw(renderer, chams.heads)?;
-                }
+    }
+    Ok(())
+}
+
+fn draw_one_player_chams(chams: &Chams, player: PlayerAvatar) -> CallResult<()> {
+    // SAFETY: `player` is in the live player list; nested fields hold null or live objects.
+    let (local, dead, disabled) = unsafe {
+        (
+            flag(read(player.is_local())),
+            flag(read(player.dead_set())),
+            flag(read(player.is_disabled())),
+        )
+    };
+    if local {
+        return Ok(());
+    }
+    if dead {
+        // SAFETY: `player` is live.
+        let Some(head) = (unsafe { read(player.player_death_head()) }).non_null() else {
+            return Ok(());
+        };
+        if Behaviour::is_enabled(head.0)? {
+            // SAFETY: `head` is live; the list holds MeshRenderer components.
+            for renderer in unsafe { list::<ObjPtr>(read(head.mesh_renderers())) } {
+                chams.buffer.draw(renderer, chams.heads)?;
             }
-        } else if !disabled {
-            // SAFETY: `player` is live.
-            let Some(health) = (unsafe { read(player.player_health()) }).non_null() else {
-                continue;
-            };
-            // SAFETY: `health` is live; the list holds MeshRenderer components.
-            for renderer in unsafe { list::<ObjPtr>(read(health.renderers())) } {
-                if !renderer.is_null() && Renderer::is_enabled(renderer)? {
-                    chams.buffer.draw(renderer, chams.players)?;
-                }
+        }
+    } else if !disabled {
+        // SAFETY: `player` is live.
+        let Some(health) = (unsafe { read(player.player_health()) }).non_null() else {
+            return Ok(());
+        };
+        // SAFETY: `health` is live; the list holds MeshRenderer components.
+        for renderer in unsafe { list::<ObjPtr>(read(health.renderers())) } {
+            if !renderer.is_null() && Renderer::is_enabled(renderer)? {
+                chams.buffer.draw(renderer, chams.players)?;
             }
         }
     }

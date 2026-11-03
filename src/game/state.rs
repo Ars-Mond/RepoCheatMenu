@@ -160,24 +160,46 @@ pub(crate) struct ScreenRect {
     pub(crate) max: [f32; 2],
 }
 
+/// Which parts of an entity marker to draw, from [`crate::settings::EspMode`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MarkerParts {
+    pub(crate) text: bool,
+    pub(crate) boxed: bool,
+}
+
+impl From<crate::settings::EspMode> for MarkerParts {
+    fn from(mode: crate::settings::EspMode) -> Self {
+        Self {
+            text: mode.text(),
+            boxed: mode.boxed(),
+        }
+    }
+}
+
 /// One ESP marker.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum EspMarker {
     Enemy {
         rect: ScreenRect,
+        parts: MarkerParts,
         name: String,
         health: i32,
         max_health: i32,
     },
     Player {
         rect: ScreenRect,
+        parts: MarkerParts,
         name: String,
         health: i32,
         max_health: i32,
         dead: bool,
     },
     Valuable {
+        /// Label anchor: the object's mid point.
         pos: [f32; 2],
+        /// Screen box, present when boxes are enabled and the object is on screen.
+        rect: Option<ScreenRect>,
+        parts: MarkerParts,
         name: String,
         value: f32,
     },

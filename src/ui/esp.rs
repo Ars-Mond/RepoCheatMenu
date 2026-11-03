@@ -1,16 +1,26 @@
 //! Draws ESP markers on the ImGui background draw list.
+//!
+//! Labels use a dedicated large font (the second font in the atlas, [`FONT_SIZE`] pixels) drawn at the size configured per group, so they stay sharp when scaled down.
 
+use std::ffi::c_char;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hudhook::imgui::{DrawListMut, ImColor32, Ui};
+use hudhook::imgui::{DrawListMut, ImColor32, Ui, sys};
 
-use crate::game::state::{EspFrame, EspMarker, ScreenRect};
-use crate::settings::EspColors;
+use crate::game::state::{EspFrame, EspMarker, MarkerParts, ScreenRect};
+use crate::settings::{EspColors, EspTextSizes};
+
+/// Rasterized size of the ESP font; labels are drawn at this size or smaller.
+pub(super) const FONT_SIZE: f32 = 32.0;
+/// Index of the ESP font in the font atlas.
+const FONT_INDEX: usize = 1;
 
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// Color of dead players and completed extraction points.
 const GREY: [f32; 4] = [0.33, 0.33, 0.33, 1.0];
+/// Label size of cosmetic boxes, which have no setting of their own.
+const COSMETIC_TEXT_SIZE: f32 = 13.0;
 /// Cosmetic box colors and labels by rarity.
 const RARITIES: [([f32; 4], &str); 4] = [
     ([0.75, 0.75, 0.75, 1.0], "Common"),
@@ -27,27 +37,103 @@ enum Align {
     Right,
 }
 
+/// Vertical placement of a label relative to its anchor.
+#[derive(Clone, Copy)]
+enum VAlign {
+    /// The label ends at the anchor (drawn above it).
+    Above,
+    /// The label starts at the anchor (drawn below it).
+    Below,
+}
+
 /// Draws all markers of `frame`, scaled from game screen pixels to the ImGui display.
-pub(super) fn draw(ui: &Ui, frame: &EspFrame, colors: &EspColors) {
+pub(super) fn draw(ui: &Ui, frame: &EspFrame, colors: &EspColors, sizes: &EspTextSizes) {
     if frame.markers.is_empty() || frame.screen[0] <= 0.0 || frame.screen[1] <= 0.0 {
         return;
     }
     let display = ui.io().display_size;
     let scale = [display[0] / frame.screen[0], display[1] / frame.screen[1]];
     log_first_frame(frame, display);
+
     let painter = Painter {
-        ui,
         list: ui.get_background_draw_list(),
+        text: TextPainter::new(ui),
         scale,
     };
     for marker in &frame.markers {
-        painter.marker(marker, colors);
+        painter.marker(marker, colors, sizes);
+    }
+}
+
+/// Draws text of any size with the ESP font through the raw ImGui API, which the safe wrapper does not expose.
+struct TextPainter {
+    list: *mut sys::ImDrawList,
+    font: *mut sys::ImFont,
+}
+
+impl TextPainter {
+    fn new(ui: &Ui) -> Self {
+        let font = match ui.fonts().fonts().get(FONT_INDEX) {
+            Some(&id) => {
+                let _font = ui.push_font(id);
+                // SAFETY: called inside a frame; the pushed font is current until `_font` is dropped, and atlas fonts live as long as the context.
+                unsafe { sys::igGetFont() }
+            }
+            // SAFETY: called inside a frame; the default font lives as long as the context.
+            None => unsafe { sys::igGetFont() },
+        };
+        Self {
+            // SAFETY: called inside a frame; the background list is valid until the frame ends.
+            list: unsafe { sys::igGetBackgroundDrawList() },
+            font,
+        }
+    }
+
+    /// Returns the size of `text` drawn at `size` pixels.
+    fn measure(&self, text: &str, size: f32) -> [f32; 2] {
+        let mut out = sys::ImVec2 { x: 0.0, y: 0.0 };
+        let range = text.as_bytes().as_ptr_range();
+        // SAFETY: the font belongs to the current context and the text range is valid UTF-8 for the duration of the call.
+        unsafe {
+            sys::ImFont_CalcTextSizeA(
+                &mut out,
+                self.font,
+                size,
+                f32::MAX,
+                0.0,
+                range.start.cast::<c_char>(),
+                range.end.cast::<c_char>(),
+                std::ptr::null_mut(),
+            );
+        }
+        [out.x, out.y]
+    }
+
+    fn draw(&self, pos: [f32; 2], color: [f32; 4], size: f32, text: &str) {
+        let range = text.as_bytes().as_ptr_range();
+        // SAFETY: the draw list and font are valid during the frame; ImGui copies the text into its vertex buffers.
+        unsafe {
+            sys::ImDrawList_AddText_FontPtr(
+                self.list,
+                self.font,
+                size,
+                sys::ImVec2 {
+                    x: pos[0],
+                    y: pos[1],
+                },
+                ImColor32::from(color).to_bits(),
+                range.start.cast::<c_char>(),
+                range.end.cast::<c_char>(),
+                0.0,
+                std::ptr::null(),
+            );
+        }
     }
 }
 
 struct Painter<'ui> {
-    ui: &'ui Ui,
     list: DrawListMut<'ui>,
+    text: TextPainter,
     scale: [f32; 2],
 }
 
@@ -60,16 +146,25 @@ impl Painter<'_> {
         (self.point(r.min), self.point(r.max))
     }
 
-    fn marker(&self, marker: &EspMarker, colors: &EspColors) {
+    fn marker(&self, marker: &EspMarker, colors: &EspColors, sizes: &EspTextSizes) {
         match marker {
             EspMarker::Enemy {
                 rect,
+                parts,
                 name,
                 health,
                 max_health,
-            } => self.entity(*rect, name, colors.enemies, Some((*health, *max_health))),
+            } => self.entity(
+                *rect,
+                *parts,
+                name,
+                colors.enemies,
+                sizes.enemies,
+                Some((*health, *max_health)),
+            ),
             EspMarker::Player {
                 rect,
+                parts,
                 name,
                 health,
                 max_health,
@@ -77,12 +172,23 @@ impl Painter<'_> {
             } => {
                 let color = if *dead { GREY } else { colors.players };
                 let health = (!dead).then_some((*health, *max_health));
-                self.entity(*rect, name, color, health);
+                self.entity(*rect, *parts, name, color, sizes.players, health);
             }
-            EspMarker::Valuable { pos, name, value } => {
-                let label = format!("{name} | {value:.0}$");
-                self.label(self.point(*pos), &label, colors.valuables, Align::Center);
-            }
+            EspMarker::Valuable {
+                pos,
+                rect,
+                parts,
+                name,
+                value,
+            } => self.valuable(
+                *pos,
+                *rect,
+                *parts,
+                name,
+                *value,
+                colors.valuables,
+                sizes.valuables,
+            ),
             EspMarker::Extraction {
                 pos,
                 active,
@@ -127,66 +233,155 @@ impl Painter<'_> {
                     .copied()
                     .unwrap_or(RARITIES[0]);
                 let label = format!("{name} | {distance:.0}m");
-                self.label(self.point(*pos), &label, color, Align::Center);
+                self.label(
+                    self.point(*pos),
+                    &label,
+                    color,
+                    COSMETIC_TEXT_SIZE,
+                    Align::Center,
+                    VAlign::Above,
+                );
             }
         }
     }
 
-    /// A box with a name above it and, for living entities, a health bar and value on the left.
-    fn entity(&self, rect: ScreenRect, name: &str, color: [f32; 4], health: Option<(i32, i32)>) {
+    /// An enemy or player: optional box with a health bar, optional name and health value.
+    fn entity(
+        &self,
+        rect: ScreenRect,
+        parts: MarkerParts,
+        name: &str,
+        color: [f32; 4],
+        text_size: f32,
+        health: Option<(i32, i32)>,
+    ) {
         let (min, max) = self.rect(rect);
-        self.list.add_rect(min, max, BLACK).thickness(3.0).build();
-        self.list.add_rect(min, max, color).thickness(1.0).build();
-
-        let text_height = self.ui.calc_text_size(name)[1];
         let center_x = (min[0] + max[0]) / 2.0;
-        self.label(
-            [center_x, min[1] - text_height - 2.0],
-            name,
-            WHITE,
-            Align::Center,
-        );
-
-        if let Some((current, max_health)) = health {
-            let ratio = if max_health > 0 {
+        let ratio = health.map(|(current, max_health)| {
+            if max_health > 0 {
                 // Health values are small integers, so the conversion is exact.
                 (current as f32 / max_health as f32).clamp(0.0, 1.0)
             } else {
                 0.0
-            };
-            let bar_color = health_color(ratio);
-            let x = min[0] - 6.0;
-            let height = max[1] - min[1];
-            self.list
-                .add_line([x, min[1]], [x, max[1]], BLACK)
-                .thickness(5.0)
-                .build();
-            self.list
-                .add_line([x, max[1] - height * ratio], [x, max[1]], bar_color)
-                .thickness(3.0)
-                .build();
+            }
+        });
+
+        if parts.boxed {
+            self.list.add_rect(min, max, BLACK).thickness(3.0).build();
+            self.list.add_rect(min, max, color).thickness(1.0).build();
+            if let Some(ratio) = ratio {
+                let x = min[0] - 6.0;
+                let height = max[1] - min[1];
+                self.list
+                    .add_line([x, min[1]], [x, max[1]], BLACK)
+                    .thickness(5.0)
+                    .build();
+                self.list
+                    .add_line(
+                        [x, max[1] - height * ratio],
+                        [x, max[1]],
+                        health_color(ratio),
+                    )
+                    .thickness(3.0)
+                    .build();
+            }
+        }
+
+        if parts.text {
+            // Without a box the label is tinted with the group color so groups stay distinguishable.
+            let name_color = if parts.boxed { WHITE } else { color };
             self.label(
-                [x - 4.0, min[1]],
-                &current.to_string(),
-                bar_color,
-                Align::Right,
+                [center_x, min[1] - 2.0],
+                name,
+                name_color,
+                text_size,
+                Align::Center,
+                VAlign::Above,
+            );
+            if let (Some((current, max_health)), Some(ratio)) = (health, ratio) {
+                let value = format!("{current}/{max_health}");
+                if parts.boxed {
+                    self.label(
+                        [min[0] - 10.0, min[1]],
+                        &current.to_string(),
+                        health_color(ratio),
+                        text_size,
+                        Align::Right,
+                        VAlign::Below,
+                    );
+                } else {
+                    self.label(
+                        [center_x, min[1]],
+                        &value,
+                        health_color(ratio),
+                        text_size,
+                        Align::Center,
+                        VAlign::Below,
+                    );
+                }
+            }
+        }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the marker fields one to one"
+    )]
+    fn valuable(
+        &self,
+        pos: [f32; 2],
+        rect: Option<ScreenRect>,
+        parts: MarkerParts,
+        name: &str,
+        value: f32,
+        color: [f32; 4],
+        text_size: f32,
+    ) {
+        let anchor = match rect.filter(|_| parts.boxed) {
+            Some(rect) => {
+                let (min, max) = self.rect(rect);
+                self.list.add_rect(min, max, BLACK).thickness(3.0).build();
+                self.list.add_rect(min, max, color).thickness(1.0).build();
+                [(min[0] + max[0]) / 2.0, min[1] - 2.0]
+            }
+            None => self.point(pos),
+        };
+        if parts.text {
+            let label = format!("{name} | {value:.0}$");
+            self.label(
+                anchor,
+                &label,
+                color,
+                text_size,
+                Align::Center,
+                VAlign::Above,
             );
         }
     }
 
     /// Text with a one-pixel black outline.
-    fn label(&self, anchor: [f32; 2], text: &str, color: [f32; 4], align: Align) {
-        let width = self.ui.calc_text_size(text)[0];
+    fn label(
+        &self,
+        anchor: [f32; 2],
+        text: &str,
+        color: [f32; 4],
+        size: f32,
+        align: Align,
+        valign: VAlign,
+    ) {
+        let [width, height] = self.text.measure(text, size);
         let x = match align {
             Align::Center => anchor[0] - width / 2.0,
             Align::Right => anchor[0] - width,
         };
-        let y = anchor[1];
+        let y = match valign {
+            VAlign::Above => anchor[1] - height,
+            VAlign::Below => anchor[1],
+        };
         for (dx, dy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-            self.list
-                .add_text([x + dx, y + dy], ImColor32::from(BLACK), text);
+            self.text.draw([x + dx, y + dy], BLACK, size, text);
         }
-        self.list.add_text([x, y], ImColor32::from(color), text);
+        self.text.draw([x, y], color, size, text);
     }
 }
 

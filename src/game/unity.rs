@@ -367,6 +367,11 @@ mono_class! {
 }
 
 mono_class! {
+    /// `UnityEngine.SkinnedMeshRenderer`: animated meshes such as enemy models.
+    pub(crate) struct SkinnedMeshRenderer in skinned_mesh_renderer = (c"UnityEngine.CoreModule", c"UnityEngine", c"SkinnedMeshRenderer") {}
+}
+
+mono_class! {
     /// `UnityEngine.LineRenderer`.
     pub(crate) struct LineRenderer in line_renderer = (c"UnityEngine.CoreModule", c"UnityEngine", c"LineRenderer") {
         method set_start_width = (c"set_startWidth", Params(1));
@@ -468,6 +473,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         RaycastHitClass::resolve(),
         Renderer::resolve(),
         MeshRenderer::resolve(),
+        SkinnedMeshRenderer::resolve(),
         LineRenderer::resolve(),
         Material::resolve(),
         Shader::resolve(),

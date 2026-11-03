@@ -31,6 +31,56 @@ impl Language {
     }
 }
 
+/// How an object group is shown through walls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EspMode {
+    #[default]
+    Off,
+    /// A text label.
+    Text,
+    /// A screen-space box.
+    Box,
+    /// A label and a box.
+    TextBox,
+    /// The object's own meshes drawn in a flat color on top of everything.
+    XRay,
+    /// A label and x-ray highlighting.
+    TextXRay,
+}
+
+impl EspMode {
+    /// All modes in the order shown in the UI.
+    pub(crate) const ALL: [EspMode; 6] = [
+        EspMode::Off,
+        EspMode::Text,
+        EspMode::Box,
+        EspMode::TextBox,
+        EspMode::XRay,
+        EspMode::TextXRay,
+    ];
+
+    /// Whether a text label is drawn.
+    pub(crate) fn text(self) -> bool {
+        matches!(self, EspMode::Text | EspMode::TextBox | EspMode::TextXRay)
+    }
+
+    /// Whether a box is drawn.
+    pub(crate) fn boxed(self) -> bool {
+        matches!(self, EspMode::Box | EspMode::TextBox)
+    }
+
+    /// Whether the meshes are highlighted through walls.
+    pub(crate) fn xray(self) -> bool {
+        matches!(self, EspMode::XRay | EspMode::TextXRay)
+    }
+
+    /// Whether screen-space markers (text or box) are collected.
+    pub(crate) fn markers(self) -> bool {
+        self.text() || self.boxed()
+    }
+}
+
 /// Declares a profile table: a `Copy` struct with `#[serde(default)]`, a `DEFAULT` constant and a matching `Default` impl.
 macro_rules! settings_table {
     (
@@ -163,25 +213,23 @@ settings_table! {
     EnemySettings {
         /// Lets players hold enemies indefinitely; host only.
         no_grab_max_time: bool = false,
-        esp: bool = false,
+        esp_mode: EspMode = EspMode::Off,
     }
 }
 
 settings_table! {
     /// `[players]` table of a profile.
     PlayerSettings {
-        esp: bool = false,
-        chams: bool = false,
+        esp_mode: EspMode = EspMode::Off,
     }
 }
 
 settings_table! {
     /// `[valuables]` table of a profile.
     ValuableSettings {
-        esp: bool = false,
-        /// Maximum ESP distance in meters, 5..=500.
+        esp_mode: EspMode = EspMode::Off,
+        /// Maximum ESP distance in meters, 5..=500; applies to every ESP mode.
         esp_distance: i32 = 50,
-        chams: bool = false,
         /// Valuables take no damage; host only.
         unbreakable: bool = false,
     }
@@ -321,6 +369,38 @@ impl EspColors {
     }
 }
 
+/// Allowed ESP text sizes in pixels.
+pub(crate) const ESP_TEXT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
+
+settings_table! {
+    /// ESP text sizes in pixels, 8..=32.
+    EspTextSizes {
+        enemies: f32 = 14.0,
+        players: f32 = 14.0,
+        valuables: f32 = 13.0,
+    }
+}
+
+impl EspTextSizes {
+    /// Clamps every size to [`ESP_TEXT_SIZE_RANGE`]; a non-finite value falls back to the default.
+    #[must_use]
+    fn clamped(mut self) -> Self {
+        let defaults = Self::DEFAULT;
+        for (size, default) in [
+            (&mut self.enemies, defaults.enemies),
+            (&mut self.players, defaults.players),
+            (&mut self.valuables, defaults.valuables),
+        ] {
+            *size = if size.is_finite() {
+                size.clamp(*ESP_TEXT_SIZE_RANGE.start(), *ESP_TEXT_SIZE_RANGE.end())
+            } else {
+                default
+            };
+        }
+        self
+    }
+}
+
 settings_table! {
     /// Preferences that are not part of profiles: stored in the global settings file.
     AppSettings {
@@ -330,6 +410,7 @@ settings_table! {
         /// Darkens the screen behind the open menu.
         darken_background: bool = false,
         esp_colors: EspColors = EspColors::DEFAULT,
+        esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
     }
 }
 
@@ -341,6 +422,7 @@ impl AppSettings {
             self.menu_key = DEFAULT_MENU_KEY;
         }
         self.esp_colors = self.esp_colors.clamped();
+        self.esp_text_sizes = self.esp_text_sizes.clamped();
         self
     }
 }
@@ -402,6 +484,27 @@ mod tests {
         assert_eq!(app.menu_key, DEFAULT_MENU_KEY);
         assert_eq!(app.language, Language::Russian);
         assert_eq!(app.esp_colors.truck, [1.0, 0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn validated_clamps_text_sizes() {
+        let mut app = AppSettings::DEFAULT;
+        app.esp_text_sizes.enemies = 100.0;
+        app.esp_text_sizes.players = f32::NAN;
+        app.esp_text_sizes.valuables = 1.0;
+        let sizes = app.validated().esp_text_sizes;
+        assert_eq!(sizes.enemies, 32.0);
+        assert_eq!(sizes.players, EspTextSizes::DEFAULT.players);
+        assert_eq!(sizes.valuables, 8.0);
+    }
+
+    #[test]
+    fn esp_modes_combine_parts() {
+        assert!(!EspMode::Off.markers() && !EspMode::Off.xray());
+        assert!(EspMode::Text.text() && !EspMode::Text.boxed());
+        assert!(EspMode::TextBox.text() && EspMode::TextBox.boxed());
+        assert!(EspMode::XRay.xray() && !EspMode::XRay.markers());
+        assert!(EspMode::TextXRay.text() && EspMode::TextXRay.xray() && !EspMode::TextXRay.boxed());
     }
 
     #[test]
