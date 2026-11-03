@@ -4,6 +4,11 @@
 
 An internal menu for **R.E.P.O.** written in Rust with Dear ImGui. It is a port of the RepoHax C++ study project: the Unity/Mono SDK, hooks and menu were rewritten from scratch, while feature logic follows the original code.
 
+> [!IMPORTANT]
+> This is strictly a learning project. It exists to study how Unity games on the Mono runtime work from the inside and how native code can hook into them; it is not meant to give anyone an unfair advantage.
+> The software is provided "as is", without warranty of any kind. The author takes no responsibility for any consequences of its use, including account or game bans, lost progress, crashes, or violations of the game's terms of service.
+> Use it at your own risk, only in single-player or with the consent of everyone in the lobby.
+
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the project is structured.
 
 ## Building
@@ -99,4 +104,6 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-features
 ```
 
-> This is a study project. Use it only in single-player or with the consent of everyone in the lobby.
+## License
+
+Distributed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
