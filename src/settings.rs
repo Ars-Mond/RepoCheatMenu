@@ -426,6 +426,8 @@ settings_table! {
         language: Language = Language::English,
         /// Darkens the screen behind the open menu.
         darken_background: bool = false,
+        /// Escape closes the open menu; it never opens it.
+        close_on_escape: bool = true,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
     }

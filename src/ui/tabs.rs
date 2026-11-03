@@ -1185,6 +1185,7 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         ui.same_line();
         ui.text(ctx.t(Text::MenuHotkey));
         ui.checkbox(ctx.t(Text::DarkenBackground), &mut app.darken_background);
+        ui.checkbox(ctx.t(Text::CloseOnEscape), &mut app.close_on_escape);
     }
 
     if ctx.section(Text::EspColors) {
@@ -1247,6 +1248,7 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         let mut current = settings::app();
         current.language = app.language;
         current.darken_background = app.darken_background;
+        current.close_on_escape = app.close_on_escape;
         current.esp_colors = app.esp_colors;
         current.esp_text_sizes = app.esp_text_sizes;
         settings::set_app(current);

@@ -199,6 +199,7 @@ texts! {
     MenuHotkey => ("Open / close menu", "Открыть / закрыть меню"),
     PressAnyKey => ("Press any key...", "Нажмите клавишу..."),
     DarkenBackground => ("Darken the screen behind the menu", "Затемнять экран позади меню"),
+    CloseOnEscape => ("Close the menu with Escape", "Закрывать меню клавишей Escape"),
     EspColors => ("ESP COLORS AND TEXT", "ЦВЕТА И ТЕКСТ ESP"),
     ColorEnemies => ("Enemies", "Враги"),
     ColorPlayers => ("Players", "Игроки"),

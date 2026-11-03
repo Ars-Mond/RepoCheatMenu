@@ -55,6 +55,8 @@ const TABS: [(Text, &str); 9] = [
 /// State of the menu window that lives on the render thread.
 pub(crate) struct Menu {
     hotkey_was_down: bool,
+    /// Whether Escape was held during the previous poll, so holding it does not close the menu again after reopening.
+    escape_was_down: bool,
     capturing_hotkey: bool,
     profiles: Vec<String>,
     selected_profile: usize,
@@ -90,6 +92,7 @@ impl Menu {
     pub(crate) fn new() -> Self {
         let mut menu = Self {
             hotkey_was_down: false,
+            escape_was_down: false,
             capturing_hotkey: false,
             profiles: Vec::new(),
             selected_profile: 0,
@@ -141,13 +144,31 @@ impl Menu {
         }
     }
 
-    /// Opens or closes the menu on a fresh press of the hotkey.
+    /// Opens or closes the menu on a fresh press of the hotkey, and closes it on a fresh press of Escape when enabled.
+    ///
+    /// Escape never opens the menu, so in the game it keeps opening the pause menu.
     fn poll_hotkey(&mut self) {
-        let down = input::is_key_down(settings::app().menu_key);
-        if down && !self.hotkey_was_down && !self.capturing_hotkey {
+        let app = settings::app();
+        let down = input::is_key_down(app.menu_key);
+        let mut toggle = down && !self.hotkey_was_down && !self.capturing_hotkey;
+        self.hotkey_was_down = down;
+
+        let escape = input::is_key_down(VK_ESCAPE);
+        // An Escape hotkey already toggles the menu above.
+        if escape
+            && !self.escape_was_down
+            && !self.capturing_hotkey
+            && app.close_on_escape
+            && app.menu_key != VK_ESCAPE
+            && MENU_VISIBLE.load(Ordering::Acquire)
+        {
+            toggle = true;
+        }
+        self.escape_was_down = escape;
+
+        if toggle {
             MENU_TOGGLE_REQUESTED.store(true, Ordering::Release);
         }
-        self.hotkey_was_down = down;
     }
 
     /// While capturing, assigns the first pressed keyboard key as the menu hotkey. Escape cancels.
@@ -157,6 +178,8 @@ impl Menu {
         }
         if input::is_key_down(VK_ESCAPE) {
             self.capturing_hotkey = false;
+            // The same press must not also close the menu.
+            self.escape_was_down = true;
             return;
         }
         if let Some(vk) = (VK_FIRST_KEYBOARD..=0xFE).find(|&vk| input::is_key_down(vk)) {
