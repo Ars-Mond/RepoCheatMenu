@@ -58,6 +58,8 @@ texts! {
 
     Grab => ("GRAB", "ЗАХВАТ"),
     HighStrength => ("High strength", "Большая сила"),
+    GrabStrength => ("Strength", "Сила"),
+    GrabStrengthHint => ("The game starts at 1x; each strength upgrade adds 0.2x", "В игре сила начинается с 1x, каждое улучшение силы добавляет 0.2x"),
     AvailableIfHost => ("Available if you are host", "Доступно, если вы хост"),
     HostOnly => ("Host only", "Только хост"),
     UnlimitedRange => ("Unlimited range", "Неограниченная дальность"),

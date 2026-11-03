@@ -80,7 +80,7 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
 - **Stats**
   - Health: godmode, heal to max
   - Movement: infinite stamina, walk/sprint/crouch speed multipliers, infinite jumps, no tumbling from external sources
-  - Grab: high strength (host), unlimited range, no overcharge
+  - Grab: high strength with an adjustable multiplier (host), unlimited range, no overcharge
   - Upgrades: apply an upgrade lying in the level to yourself, automatic use per upgrade type
   - Health packs: apply a medkit lying in the level to yourself
 - **Entities**

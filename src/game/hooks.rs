@@ -82,8 +82,6 @@ static UNLIMITED_RAYCAST: AtomicBool = AtomicBool::new(false);
 
 /// Effectively unlimited grab range in meters.
 const UNLIMITED_RANGE: f32 = 999_999.0;
-/// Grab strength used by "high strength".
-const HIGH_STRENGTH: f32 = 20.0;
 
 /// Installs every hook.
 ///
@@ -431,16 +429,20 @@ unsafe extern "C" fn hooked_health_pack_update(this: ItemHealthPack) {
 unsafe extern "C" fn hooked_grab_manipulation(this: PhysGrabObject) {
     // SAFETY: the avatar is live; the grabber field holds null or a live object.
     let grabber = local_avatar().and_then(|a| unsafe { read(a.phys_grabber()) }.non_null());
-    let Some(grabber) = grabber.filter(|_| settings::cheat().grab.high_strength) else {
+    let grab = settings::cheat().grab;
+    let Some(grabber) = grabber.filter(|_| grab.high_strength) else {
         // SAFETY: installed hook; `GrabManipulationFn` is the signature of the target.
         return unsafe { GRAB_MANIPULATION.original::<GrabManipulationFn>()(this) };
     };
+    // The setting is clamped to a small range, so the conversion is exact.
+    let target = grab.strength as f32;
     // SAFETY: `grabber` is live; the strength is restored right after the original call.
     unsafe {
         let strength = grabber.grab_strength();
         let backup = strength.read();
-        if backup < HIGH_STRENGTH {
-            strength.write(HIGH_STRENGTH);
+        // Upgrades already above the chosen strength are kept.
+        if backup < target {
+            strength.write(target);
         }
         GRAB_MANIPULATION.original::<GrabManipulationFn>()(this);
         strength.write(backup);

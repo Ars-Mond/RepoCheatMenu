@@ -135,11 +135,16 @@ settings_table! {
     }
 }
 
+/// Allowed values of [`GrabSettings::strength`].
+pub(crate) const GRAB_STRENGTH_RANGE: std::ops::RangeInclusive<i32> = 2..=50;
+
 settings_table! {
     /// `[grab]` table of a profile.
     GrabSettings {
-        /// Raises grab strength; host only.
+        /// Raises grab strength to [`GrabSettings::strength`]; host only.
         high_strength: bool = false,
+        /// Grab strength used by `high_strength`, within [`GRAB_STRENGTH_RANGE`]. The game starts at 1 and each strength upgrade adds 0.2.
+        strength: i32 = 20,
         unlimited_range: bool = false,
         no_overcharge: bool = false,
     }
@@ -327,6 +332,10 @@ impl CheatSettings {
         flashlight.angle = flashlight.angle.clamp(60, 120);
         self.vision.fov = self.vision.fov.clamp(60, 140);
         self.valuables.esp_distance = self.valuables.esp_distance.clamp(5, 500);
+        self.grab.strength = self
+            .grab
+            .strength
+            .clamp(*GRAB_STRENGTH_RANGE.start(), *GRAB_STRENGTH_RANGE.end());
         self
     }
 
@@ -475,11 +484,13 @@ mod tests {
         settings.flashlight.angle = 0;
         settings.vision.fov = 1000;
         settings.valuables.esp_distance = 0;
+        settings.grab.strength = 1000;
         let settings = settings.clamped();
         assert_eq!(settings.movement.walk_mult, 5);
         assert_eq!(settings.flashlight.angle, 60);
         assert_eq!(settings.vision.fov, 140);
         assert_eq!(settings.valuables.esp_distance, 5);
+        assert_eq!(settings.grab.strength, *GRAB_STRENGTH_RANGE.end());
     }
 
     #[test]

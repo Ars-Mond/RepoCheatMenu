@@ -16,7 +16,8 @@ use crate::game::state::{
     take_backup_result,
 };
 use crate::settings::{
-    self, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes, Language,
+    self, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes,
+    GRAB_STRENGTH_RANGE, Language,
 };
 use crate::{backup, config, input};
 
@@ -310,6 +311,17 @@ pub(super) fn stats(ctx: &mut TabContext<'_>) {
             if ctx.section(Text::Grab) {
                 let mut grab = ctx.cheat.grab;
                 ctx.host_checkbox(Text::HighStrength, &mut grab.high_strength);
+                if grab.high_strength {
+                    let display = format!("{}x", grab.strength);
+                    ctx.slider(
+                        Text::GrabStrength,
+                        *GRAB_STRENGTH_RANGE.start(),
+                        *GRAB_STRENGTH_RANGE.end(),
+                        &mut grab.strength,
+                        &display,
+                    );
+                    ctx.tooltip(Text::GrabStrengthHint);
+                }
                 ui.checkbox(ctx.t(Text::UnlimitedRange), &mut grab.unlimited_range);
                 ui.checkbox(ctx.t(Text::NoOvercharge), &mut grab.no_overcharge);
                 ctx.cheat.grab = grab;
