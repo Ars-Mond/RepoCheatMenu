@@ -1,4 +1,3 @@
-| `cosmetic_backups/<save>_<date>_<time>.bkp` | backups of the game's cosmetics save file (`MetaSave.es3`) made from the Cosmetics tab |
 # RepoCheatMenu
 
 **English** | [Русский](README.ru.md)
@@ -56,8 +55,9 @@ Files the mod creates in the game folder. On the first launch, missing config fi
 | File | Purpose |
 |---|---|
 | `repo_cheat_menu.log` | startup and error log |
-| `repo_cheat_menu.toml` | menu hotkey, language, background dimming, ESP colors and text sizes |
+| `repo_cheat_menu.toml` | menu hotkey, closing the menu with Escape, freeze extraction hotkey, language, background dimming, ESP colors and text sizes |
 | `configs/<name>.toml` | settings profiles; `default` is loaded on startup |
+| `cosmetic_backups/<save>_<date>_<time>.bkp` | backups of the game's cosmetics save file (`MetaSave.es3`) made from the Cosmetics tab |
 
 Example profile (missing keys take default values):
 
