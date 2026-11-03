@@ -1,14 +1,21 @@
-//! Contents of the menu tabs. Each tab has two columns of panels, in the order of the original menu.
+//! Contents of the menu tabs.
+//!
+//! Each tab has two columns of collapsible sections, in the order of the original menu.
+//! Columns are child windows, so their contents lay out independently of each other.
 
-use hudhook::imgui::{ItemHoveredFlags, Ui};
+use hudhook::imgui::{ItemHoveredFlags, TreeNodeFlags, Ui};
 
 use super::lang::Text;
 use super::{Menu, key_name, save_app_settings};
 use crate::config;
 use crate::game::state::{
-    COSMETIC_RARITIES, Command, GameView, HealthPackKind, UpgradeKind, push_command,
+    COSMETIC_RARITIES, Command, GameView, HealthPackKind, ObjectId, UpgradeKind, UsableItem,
+    push_command,
 };
 use crate::settings::{self, CheatSettings, EspColors, Language};
+
+/// Share of the column width given to sliders and other labelled widgets; the rest is left for the label.
+const ITEM_WIDTH_SHARE: f32 = 0.55;
 
 /// Everything a tab needs to draw itself.
 pub(super) struct TabContext<'a> {
@@ -23,11 +30,18 @@ impl TabContext<'_> {
         text.get(self.lang)
     }
 
-    /// Panel title followed by a separator.
-    fn header(&self, text: Text) {
-        self.ui.spacing();
-        self.ui.text_colored([0.95, 0.75, 0.3, 1.0], self.t(text));
-        self.ui.separator();
+    /// `true` while the local client may use host-only features in a running level.
+    fn host_in_game(&self) -> bool {
+        !self.view.is_client && self.view.in_game
+    }
+
+    /// A collapsible section, open by default. Returns `true` if its contents should be drawn.
+    fn section(&self, title: Text) -> bool {
+        // `###` keeps the open state when the language changes the visible title.
+        self.ui.collapsing_header(
+            format!("{}###{title:?}", self.t(title)),
+            TreeNodeFlags::DEFAULT_OPEN,
+        )
     }
 
     /// Shows `hint` as a tooltip of the previous widget, even if it is disabled.
@@ -42,9 +56,8 @@ impl TabContext<'_> {
 
     /// A checkbox that is disabled on clients, with a "host only" tooltip.
     fn host_checkbox(&self, label: Text, value: &mut bool) {
-        let client = self.view.is_client;
         {
-            let _disabled = self.ui.begin_disabled(client);
+            let _disabled = self.ui.begin_disabled(self.view.is_client);
             self.ui.checkbox(self.t(label), value);
         }
         self.tooltip(Text::AvailableIfHost);
@@ -53,23 +66,32 @@ impl TabContext<'_> {
     /// A button spanning the column width.
     fn wide_button(&self, label: &str, enabled: bool) -> bool {
         let _disabled = self.ui.begin_disabled(!enabled);
-        self.ui.button_with_size(label, [-1.0, 0.0])
+        self.ui.button_with_size(label, [-f32::MIN_POSITIVE, 0.0])
     }
 
-    /// A button taking half of the column width; call twice with `same_line` between.
-    fn half_button(&self, label: &str, enabled: bool) -> bool {
-        let width =
-            (self.ui.content_region_avail()[0] - self.ui.clone_style().item_spacing[0]) / 2.0;
-        let _disabled = self.ui.begin_disabled(!enabled);
-        self.ui.button_with_size(label, [width.max(1.0), 0.0])
+    /// Two buttons sharing the column width equally. Returns which one was clicked.
+    fn button_pair(&self, first: (&str, bool), second: (&str, bool)) -> (bool, bool) {
+        let spacing = self.ui.clone_style().item_spacing[0];
+        let width = ((self.ui.content_region_avail()[0] - spacing) / 2.0).max(1.0);
+        let button = |(label, enabled): (&str, bool)| {
+            let _disabled = self.ui.begin_disabled(!enabled);
+            self.ui.button_with_size(label, [width, 0.0])
+        };
+        let first = button(first);
+        self.ui.same_line();
+        let second = button(second);
+        (first, second)
     }
 
-    /// A combo over `names`; shows `-` when the list is empty. Returns the clamped selection.
-    fn combo(&self, id: &str, selected: &mut usize, names: &[String]) {
-        let width = self.ui.content_region_avail()[0]
-            - self.ui.calc_text_size(self.t(Text::Spawn))[0]
-            - self.ui.clone_style().frame_padding[0] * 2.0
-            - self.ui.clone_style().item_spacing[0];
+    /// Width of a button with `label`, including the spacing before it.
+    fn button_width(&self, label: &str) -> f32 {
+        let style = self.ui.clone_style();
+        self.ui.calc_text_size(label)[0] + style.frame_padding[0] * 2.0 + style.item_spacing[0]
+    }
+
+    /// A combo over `names` that leaves room for a button with `button_label` on the same line; shows `-` when the list is empty.
+    fn combo(&self, id: &str, selected: &mut usize, names: &[String], button_label: &str) {
+        let width = self.ui.content_region_avail()[0] - self.button_width(button_label);
         let _width = self.ui.push_item_width(width.max(50.0));
         if names.is_empty() {
             let _disabled = self.ui.begin_disabled(true);
@@ -81,31 +103,64 @@ impl TabContext<'_> {
         self.ui.combo_simple_string(id, selected, names);
     }
 
-    fn columns(&self) {
-        self.ui.columns(2, "columns", false);
+    /// A numeric text input that leaves room for a button with `button_label` on the same line.
+    fn input_before_button(&self, id: &str, value: &mut String, hint: Text, button_label: &str) {
+        let width = self.ui.content_region_avail()[0] - self.button_width(button_label);
+        let _width = self.ui.push_item_width(width.max(50.0));
+        self.ui
+            .input_text(id, value)
+            .hint(self.t(hint))
+            .chars_decimal(true)
+            .build();
     }
 
-    fn end_columns(&self) {
-        self.ui.columns(1, "columns_end", false);
+    /// An integer slider whose value is shown as `display`.
+    fn slider(&self, label: Text, min: i32, max: i32, value: &mut i32, display: &str) {
+        self.ui
+            .slider_config(self.t(label), min, max)
+            .display_format(display.replace('%', "%%"))
+            .build(value);
     }
 }
 
-/// A 1..=5 speed multiplier slider labelled "Default" or `Nx`.
-fn multiplier_slider(ctx: &TabContext<'_>, label: Text, value: &mut i32) {
-    let display = if *value <= 1 {
+/// Draws two columns side by side; `state` is passed to both halves in turn.
+fn split<S>(
+    ctx: &mut TabContext<'_>,
+    state: &mut S,
+    left: impl FnOnce(&mut TabContext<'_>, &mut S),
+    right: impl FnOnce(&mut TabContext<'_>, &mut S),
+) {
+    let ui = ctx.ui;
+    let spacing = ui.clone_style().item_spacing[0];
+    let width = ((ui.content_region_avail()[0] - spacing) / 2.0).max(1.0);
+    let column = |id: &str, width: f32, draw: &mut dyn FnMut()| {
+        ui.child_window(id).size([width, 0.0]).build(|| {
+            let _width = ui.push_item_width(ui.content_region_avail()[0] * ITEM_WIDTH_SHARE);
+            draw();
+        });
+    };
+    let mut left = Some(left);
+    column("##left", width, &mut || {
+        if let Some(left) = left.take() {
+            left(ctx, state);
+        }
+    });
+    ui.same_line();
+    let mut right = Some(right);
+    column("##right", 0.0, &mut || {
+        if let Some(right) = right.take() {
+            right(ctx, state);
+        }
+    });
+}
+
+/// "Default" for the neutral value, otherwise the formatted value.
+fn default_or(ctx: &TabContext<'_>, is_default: bool, value: impl FnOnce() -> String) -> String {
+    if is_default {
         ctx.t(Text::Default).to_owned()
     } else {
-        format!("{value}x")
-    };
-    ctx.ui
-        .slider_config(ctx.t(label), 1, 5)
-        .display_format(escape_percent(&display))
-        .build(value);
-}
-
-/// Escapes `%` so a label can be used as an ImGui format string.
-fn escape_percent(text: &str) -> String {
-    text.replace('%', "%%")
+        value()
+    }
 }
 
 fn upgrade_label(kind: Option<UpgradeKind>) -> Text {
@@ -142,561 +197,614 @@ const RARITIES: [Text; COSMETIC_RARITIES] = [
     Text::RarityUltraRare,
 ];
 
+/// Buttons laid out in rows of three, one per usable item.
+fn item_buttons<K: Copy>(
+    ctx: &TabContext<'_>,
+    id: &str,
+    items: &[UsableItem<K>],
+    label: impl Fn(Option<K>) -> Text,
+    disabled: impl Fn(&UsableItem<K>) -> bool,
+    command: impl Fn(ObjectId) -> Command,
+) {
+    let ui = ctx.ui;
+    if items.is_empty() {
+        ui.text_disabled(ctx.t(Text::NothingAvailable));
+        return;
+    }
+    for (index, item) in items.iter().enumerate() {
+        if index % 3 != 0 {
+            ui.same_line();
+        }
+        let _disabled = ui.begin_disabled(disabled(item));
+        if ui.button(format!("{}###{id}{index}", ctx.t(label(item.kind)))) {
+            push_command(command(item.id));
+        }
+    }
+}
+
 /// "Stats": health, movement, grab, upgrades and medkits.
 pub(super) fn stats(ctx: &mut TabContext<'_>) {
-    let ui = ctx.ui;
-    ctx.columns();
-
-    ctx.header(Text::Health);
-    ui.checkbox(ctx.t(Text::Godmode), &mut ctx.cheat.health.godmode);
-    match ctx.view.local_health.filter(|_| ctx.view.in_game) {
-        Some((health, max)) => {
-            ui.text(format!("{}: {health} / {max}", ctx.t(Text::CurrentHealth)));
-            if ctx.wide_button(ctx.t(Text::HealToMax), health < max) {
-                push_command(Command::HealToMax);
+    split(
+        ctx,
+        &mut (),
+        |ctx, ()| {
+            let ui = ctx.ui;
+            if ctx.section(Text::Health) {
+                ui.checkbox(ctx.t(Text::Godmode), &mut ctx.cheat.health.godmode);
+                let health = ctx.view.local_health.filter(|_| ctx.view.in_game);
+                match health {
+                    Some((current, max)) => {
+                        ui.text(format!("{}: {current} / {max}", ctx.t(Text::CurrentHealth)));
+                    }
+                    None => ui.text_disabled(ctx.t(Text::NotInGame)),
+                }
+                let can_heal = health.is_some_and(|(current, max)| current < max);
+                if ctx.wide_button(ctx.t(Text::HealToMax), can_heal) {
+                    push_command(Command::HealToMax);
+                }
             }
-        }
-        None => {
-            ui.text_disabled(ctx.t(Text::NotInGame));
-            ctx.wide_button(ctx.t(Text::HealToMax), false);
-        }
-    }
 
-    ctx.header(Text::Movement);
-    ui.checkbox(
-        ctx.t(Text::InfiniteStamina),
-        &mut ctx.cheat.movement.inf_stamina,
+            if ctx.section(Text::Movement) {
+                ui.checkbox(
+                    ctx.t(Text::InfiniteStamina),
+                    &mut ctx.cheat.movement.inf_stamina,
+                );
+                let mut movement = ctx.cheat.movement;
+                for (label, value) in [
+                    (Text::WalkingSpeed, &mut movement.walk_mult),
+                    (Text::RunningSpeed, &mut movement.sprint_mult),
+                    (Text::CrouchingSpeed, &mut movement.crouch_mult),
+                ] {
+                    let display = default_or(ctx, *value <= 1, || format!("{value}x"));
+                    ctx.slider(label, 1, 5, value, &display);
+                }
+                ctx.cheat.movement = movement;
+                ui.checkbox(
+                    ctx.t(Text::InfiniteJumps),
+                    &mut ctx.cheat.movement.inf_jumps,
+                );
+                ui.checkbox(ctx.t(Text::DontTumble), &mut ctx.cheat.movement.no_tumble);
+                ctx.tooltip(Text::DontTumbleHint);
+            }
+        },
+        |ctx, ()| {
+            let ui = ctx.ui;
+            if ctx.section(Text::Grab) {
+                let mut grab = ctx.cheat.grab;
+                ctx.host_checkbox(Text::HighStrength, &mut grab.high_strength);
+                ui.checkbox(ctx.t(Text::UnlimitedRange), &mut grab.unlimited_range);
+                ui.checkbox(ctx.t(Text::NoOvercharge), &mut grab.no_overcharge);
+                ctx.cheat.grab = grab;
+            }
+
+            if ctx.section(Text::Powerups) {
+                ui.checkbox(
+                    ctx.t(Text::AutoApplyUpgrades),
+                    &mut ctx.cheat.upgrades.auto_use,
+                );
+                ui.same_line();
+                if ui.small_button("...###upgrade_types") {
+                    ui.open_popup("upgrade_types");
+                }
+                ctx.tooltip(Text::ChooseUpgrades);
+                ui.popup("upgrade_types", || {
+                    let mut upgrades = ctx.cheat.upgrades;
+                    for (kind, flag) in UpgradeKind::ALL.into_iter().zip(upgrades.flags_mut()) {
+                        ui.checkbox(ctx.t(upgrade_label(Some(kind))), flag);
+                    }
+                    ctx.cheat.upgrades = upgrades;
+                });
+                ui.text(ctx.t(Text::ManualApplication));
+                item_buttons(
+                    ctx,
+                    "upgrade",
+                    &ctx.view.upgrades,
+                    upgrade_label,
+                    |item| item.used,
+                    Command::ApplyUpgrade,
+                );
+            }
+
+            if ctx.section(Text::HealthPacks) {
+                ui.text_disabled(ctx.t(Text::ApplyAidKit));
+                let full_health = ctx
+                    .view
+                    .local_health
+                    .is_none_or(|(health, max)| health >= max);
+                item_buttons(
+                    ctx,
+                    "pack",
+                    &ctx.view.health_packs,
+                    health_pack_label,
+                    |item| item.used || full_health,
+                    Command::ApplyHealthPack,
+                );
+            }
+        },
     );
-    let mut movement = ctx.cheat.movement;
-    multiplier_slider(ctx, Text::WalkingSpeed, &mut movement.walk_mult);
-    multiplier_slider(ctx, Text::RunningSpeed, &mut movement.sprint_mult);
-    multiplier_slider(ctx, Text::CrouchingSpeed, &mut movement.crouch_mult);
-    ctx.cheat.movement = movement;
-    ui.checkbox(
-        ctx.t(Text::InfiniteJumps),
-        &mut ctx.cheat.movement.inf_jumps,
-    );
-    ui.checkbox(ctx.t(Text::DontTumble), &mut ctx.cheat.movement.no_tumble);
-    ctx.tooltip(Text::DontTumbleHint);
-
-    ui.next_column();
-
-    ctx.header(Text::Grab);
-    let mut grab = ctx.cheat.grab;
-    ctx.host_checkbox(Text::HighStrength, &mut grab.high_strength);
-    ui.checkbox(ctx.t(Text::UnlimitedRange), &mut grab.unlimited_range);
-    ui.checkbox(ctx.t(Text::NoOvercharge), &mut grab.no_overcharge);
-    ctx.cheat.grab = grab;
-
-    ctx.header(Text::Powerups);
-    ui.checkbox(
-        ctx.t(Text::AutoApplyUpgrades),
-        &mut ctx.cheat.upgrades.auto_use,
-    );
-    ui.same_line();
-    if ui.small_button("...###upgrade_types") {
-        ui.open_popup("upgrade_types");
-    }
-    ctx.tooltip(Text::ChooseUpgrades);
-    ui.popup("upgrade_types", || {
-        let mut upgrades = ctx.cheat.upgrades;
-        for (kind, flag) in UpgradeKind::ALL.into_iter().zip(upgrades.flags_mut()) {
-            ui.checkbox(ctx.t(upgrade_label(Some(kind))), flag);
-        }
-        ctx.cheat.upgrades = upgrades;
-    });
-    ui.text(ctx.t(Text::ManualApplication));
-    if ctx.view.upgrades.is_empty() {
-        ui.text_disabled(ctx.t(Text::NothingAvailable));
-    }
-    for (index, upgrade) in ctx.view.upgrades.iter().enumerate() {
-        if index % 3 != 0 {
-            ui.same_line();
-        }
-        let _disabled = ui.begin_disabled(upgrade.used);
-        if ui.button(format!(
-            "{}###upgrade{index}",
-            ctx.t(upgrade_label(upgrade.kind))
-        )) {
-            push_command(Command::ApplyUpgrade(upgrade.id));
-        }
-    }
-
-    ctx.header(Text::HealthPacks);
-    ui.text_disabled(ctx.t(Text::ApplyAidKit));
-    if ctx.view.health_packs.is_empty() {
-        ui.text_disabled(ctx.t(Text::NothingAvailable));
-    }
-    let full_health = ctx
-        .view
-        .local_health
-        .is_none_or(|(health, max)| health >= max);
-    for (index, pack) in ctx.view.health_packs.iter().enumerate() {
-        if index % 3 != 0 {
-            ui.same_line();
-        }
-        let _disabled = ui.begin_disabled(pack.used || full_health);
-        if ui.button(format!(
-            "{}###pack{index}",
-            ctx.t(health_pack_label(pack.kind))
-        )) {
-            push_command(Command::ApplyHealthPack(pack.id));
-        }
-    }
-
-    ctx.end_columns();
 }
 
 /// "Entities": enemies and players.
 pub(super) fn entities(menu: &mut Menu, ctx: &mut TabContext<'_>) {
-    let ui = ctx.ui;
-    let view = ctx.view;
-    let host_in_game = !view.is_client && view.in_game;
-    ctx.columns();
+    split(
+        ctx,
+        menu,
+        |ctx, menu| {
+            let ui = ctx.ui;
+            let view = ctx.view;
+            if !ctx.section(Text::Enemies) {
+                return;
+            }
+            let spawn = ctx.t(Text::Spawn);
+            ctx.combo(
+                "###enemy",
+                &mut menu.selected_enemy,
+                &view.enemy_names,
+                spawn,
+            );
+            ui.same_line();
+            {
+                let _disabled =
+                    ui.begin_disabled(!ctx.host_in_game() || view.enemy_names.is_empty());
+                if ui.button(spawn) {
+                    push_command(Command::SpawnEnemy(menu.selected_enemy));
+                }
+            }
+            ctx.tooltip(Text::AvailableIfHost);
+            if ctx.wide_button(ctx.t(Text::KillAllEnemies), ctx.host_in_game()) {
+                push_command(Command::KillAllEnemies);
+            }
+            ctx.tooltip(Text::HostOnly);
+            let mut enemies = ctx.cheat.enemies;
+            ctx.host_checkbox(Text::NoGrabLimit, &mut enemies.no_grab_max_time);
+            ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut enemies.esp);
+            ctx.cheat.enemies = enemies;
+        },
+        |ctx, menu| {
+            let ui = ctx.ui;
+            let view = ctx.view;
+            if !ctx.section(Text::Players) {
+                return;
+            }
+            ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut ctx.cheat.players.esp);
+            ui.checkbox(ctx.t(Text::XrayHighlight), &mut ctx.cheat.players.chams);
 
-    ctx.header(Text::Enemies);
-    ctx.combo("###enemy", &mut menu.selected_enemy, &view.enemy_names);
-    ui.same_line();
-    {
-        let _disabled = ui.begin_disabled(!host_in_game || view.enemy_names.is_empty());
-        if ui.button(ctx.t(Text::Spawn)) {
-            push_command(Command::SpawnEnemy(menu.selected_enemy));
-        }
-    }
-    ctx.tooltip(Text::AvailableIfHost);
-    if ctx.wide_button(ctx.t(Text::KillAllEnemies), host_in_game) {
-        push_command(Command::KillAllEnemies);
-    }
-    ctx.tooltip(Text::HostOnly);
-    let mut enemies = ctx.cheat.enemies;
-    ctx.host_checkbox(Text::NoGrabLimit, &mut enemies.no_grab_max_time);
-    ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut enemies.esp);
-    ctx.cheat.enemies = enemies;
+            // A selection that left the lobby falls back to the first player.
+            let mut index = menu
+                .selected_player
+                .and_then(|id| view.players.iter().position(|p| p.id == id))
+                .unwrap_or(0);
+            let names: Vec<String> = view.players.iter().map(|p| p.name.clone()).collect();
+            {
+                let _width = ui.push_item_width(-f32::MIN_POSITIVE);
+                if names.is_empty() {
+                    let _disabled = ui.begin_disabled(true);
+                    let mut none = 0;
+                    ui.combo_simple_string("###player", &mut none, &["-"]);
+                } else {
+                    ui.combo_simple_string("###player", &mut index, &names);
+                }
+            }
+            let player = view.players.get(index);
+            menu.selected_player = player.map(|p| p.id);
 
-    ui.next_column();
+            let host = ctx.host_in_game();
+            if ctx.wide_button(
+                ctx.t(Text::Tumble),
+                host && player.is_some_and(|p| !p.disabled),
+            ) {
+                if let Some(player) = player {
+                    push_command(Command::TumblePlayer(player.id));
+                }
+            }
+            ctx.tooltip(Text::HostOnly);
+            let (kill, revive) = ctx.button_pair(
+                (ctx.t(Text::Kill), host && player.is_some_and(|p| !p.dead)),
+                (ctx.t(Text::Revive), host && player.is_some_and(|p| p.dead)),
+            );
+            if let Some(player) = player {
+                if kill {
+                    push_command(Command::KillPlayer(player.id));
+                }
+                if revive {
+                    push_command(Command::RevivePlayer(player.id));
+                }
+            }
 
-    ctx.header(Text::Players);
-    ui.checkbox(
-        format!("{}###players_esp", ctx.t(Text::DisplayThroughWalls)),
-        &mut ctx.cheat.players.esp,
+            ui.text(ctx.t(Text::VoiceChat));
+            let voice = view.voice_dead_mixer.filter(|_| view.in_game);
+            let (alive, dead) = ctx.button_pair(
+                (ctx.t(Text::Alive), voice == Some(true)),
+                (ctx.t(Text::Dead), voice == Some(false)),
+            );
+            if alive {
+                push_command(Command::SetVoiceChat { dead: false });
+            }
+            if dead {
+                push_command(Command::SetVoiceChat { dead: true });
+            }
+        },
     );
-    ui.checkbox(ctx.t(Text::XrayHighlight), &mut ctx.cheat.players.chams);
-
-    // A selection that left the lobby is dropped.
-    let selected = menu
-        .selected_player
-        .and_then(|id| view.players.iter().find(|p| p.id == id));
-    if selected.is_none() {
-        menu.selected_player = None;
-    }
-    let names: Vec<String> = view.players.iter().map(|p| p.name.clone()).collect();
-    let mut index = selected
-        .and_then(|s| view.players.iter().position(|p| p.id == s.id))
-        .unwrap_or(0);
-    {
-        let _width = ui.push_item_width(-1.0);
-        if names.is_empty() {
-            let _disabled = ui.begin_disabled(true);
-            let mut none = 0;
-            ui.combo_simple_string("###player", &mut none, &["-"]);
-        } else if ui.combo_simple_string("###player", &mut index, &names) || selected.is_none() {
-            menu.selected_player = view.players.get(index).map(|p| p.id);
-        }
-    }
-    let player = menu
-        .selected_player
-        .and_then(|id| view.players.iter().find(|p| p.id == id));
-    let can_tumble = host_in_game && player.is_some_and(|p| !p.disabled);
-    if ctx.wide_button(ctx.t(Text::Tumble), can_tumble) {
-        if let Some(player) = player {
-            push_command(Command::TumblePlayer(player.id));
-        }
-    }
-    ctx.tooltip(Text::HostOnly);
-    if ctx.half_button(
-        ctx.t(Text::Kill),
-        host_in_game && player.is_some_and(|p| !p.dead),
-    ) {
-        if let Some(player) = player {
-            push_command(Command::KillPlayer(player.id));
-        }
-    }
-    ctx.tooltip(Text::HostOnly);
-    ui.same_line();
-    if ctx.half_button(
-        ctx.t(Text::Revive),
-        host_in_game && player.is_some_and(|p| p.dead),
-    ) {
-        if let Some(player) = player {
-            push_command(Command::RevivePlayer(player.id));
-        }
-    }
-    ctx.tooltip(Text::HostOnly);
-
-    ui.text(ctx.t(Text::VoiceChat));
-    let voice = view.voice_dead_mixer.filter(|_| view.in_game);
-    if ctx.half_button(ctx.t(Text::Alive), voice == Some(true)) {
-        push_command(Command::SetVoiceChat { dead: false });
-    }
-    ui.same_line();
-    if ctx.half_button(ctx.t(Text::Dead), voice == Some(false)) {
-        push_command(Command::SetVoiceChat { dead: true });
-    }
-
-    ctx.end_columns();
 }
 
 /// "Vision": camera, flashlight and the dead head.
 pub(super) fn vision(ctx: &mut TabContext<'_>) {
-    let ui = ctx.ui;
-    ctx.columns();
-
-    ctx.header(Text::View);
-    let mut vision = ctx.cheat.vision;
-    ui.checkbox(ctx.t(Text::BetterVision), &mut vision.improve);
-    ui.checkbox(ctx.t(Text::ThirdPerson), &mut vision.third_person);
-    let fov_label = if vision.fov <= 60 {
-        ctx.t(Text::Default).to_owned()
-    } else {
-        format!("{}°", vision.fov)
-    };
-    ui.slider_config(ctx.t(Text::FieldOfView), 60, 140)
-        .display_format(escape_percent(&fov_label))
-        .build(&mut vision.fov);
-    ctx.cheat.vision = vision;
-
-    ui.next_column();
-
-    ctx.header(Text::Flashlight);
-    let mut flashlight = ctx.cheat.flashlight;
-    // The intensity is stored in tenths (10..=20), so the label shows it as a multiplier.
-    let intensity_label = if flashlight.intensity <= 10 {
-        ctx.t(Text::Default).to_owned()
-    } else {
-        format!("x{:.1}", flashlight.intensity as f32 / 10.0)
-    };
-    ui.slider_config(ctx.t(Text::LightIntensity), 10, 20)
-        .display_format(escape_percent(&intensity_label))
-        .build(&mut flashlight.intensity);
-    let angle_label = format!("{}°", flashlight.angle);
-    ui.slider_config(ctx.t(Text::IlluminationAngle), 60, 120)
-        .display_format(escape_percent(&angle_label))
-        .build(&mut flashlight.angle);
-    ui.checkbox(
-        ctx.t(Text::WorksWhileCrouching),
-        &mut flashlight.allow_in_crouch,
+    split(
+        ctx,
+        &mut (),
+        |ctx, ()| {
+            let ui = ctx.ui;
+            if !ctx.section(Text::View) {
+                return;
+            }
+            let mut vision = ctx.cheat.vision;
+            ui.checkbox(ctx.t(Text::BetterVision), &mut vision.improve);
+            ui.checkbox(ctx.t(Text::ThirdPerson), &mut vision.third_person);
+            let display = default_or(ctx, vision.fov <= 60, || format!("{}°", vision.fov));
+            ctx.slider(Text::FieldOfView, 60, 140, &mut vision.fov, &display);
+            ctx.cheat.vision = vision;
+        },
+        |ctx, ()| {
+            let ui = ctx.ui;
+            if ctx.section(Text::Flashlight) {
+                let mut flashlight = ctx.cheat.flashlight;
+                // The intensity is stored in tenths (10..=20), so the label shows it as a multiplier.
+                let display = default_or(ctx, flashlight.intensity <= 10, || {
+                    format!("x{:.1}", flashlight.intensity as f32 / 10.0)
+                });
+                ctx.slider(
+                    Text::LightIntensity,
+                    10,
+                    20,
+                    &mut flashlight.intensity,
+                    &display,
+                );
+                let display = format!("{}°", flashlight.angle);
+                ctx.slider(
+                    Text::IlluminationAngle,
+                    60,
+                    120,
+                    &mut flashlight.angle,
+                    &display,
+                );
+                ui.checkbox(
+                    ctx.t(Text::WorksWhileCrouching),
+                    &mut flashlight.allow_in_crouch,
+                );
+                ctx.cheat.flashlight = flashlight;
+            }
+            if ctx.section(Text::DeadHead) {
+                ui.checkbox(
+                    ctx.t(Text::MaxBatteryHead),
+                    &mut ctx.cheat.vision.head_max_battery,
+                );
+            }
+        },
     );
-    ctx.cheat.flashlight = flashlight;
-
-    ctx.header(Text::DeadHead);
-    ui.checkbox(
-        ctx.t(Text::MaxBatteryHead),
-        &mut ctx.cheat.vision.head_max_battery,
-    );
-
-    ctx.end_columns();
 }
 
 /// "Valuables": ESP, value changes, extraction points and spawning.
 pub(super) fn valuables(menu: &mut Menu, ctx: &mut TabContext<'_>) {
-    let ui = ctx.ui;
-    let view = ctx.view;
-    let host_in_game = !view.is_client && view.in_game;
-    ctx.columns();
-
-    ctx.header(Text::Visuals);
-    let mut valuables = ctx.cheat.valuables;
-    ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut valuables.esp);
-    ctx.tooltip(Text::WithinSelectedDistance);
-    let distance_label = format!("{} {}", valuables.esp_distance, ctx.t(Text::Meters));
-    ui.slider_config(ctx.t(Text::DisplayDistance), 5, 500)
-        .display_format(escape_percent(&distance_label))
-        .build(&mut valuables.esp_distance);
-    ui.checkbox(ctx.t(Text::XrayHighlight), &mut valuables.chams);
-    ctx.tooltip(Text::NotAllHighlighted);
-
-    ctx.header(Text::Value);
-    ctx.host_checkbox(Text::NoDamageValuables, &mut valuables.unbreakable);
-    ctx.cheat.valuables = valuables;
-    ui.text(ctx.t(Text::ChangeValue));
-    if ctx.half_button(ctx.t(Text::ToZero), host_in_game) {
-        push_command(Command::ValuablesToZero);
-    }
-    ctx.tooltip(Text::HostOnly);
-    ui.same_line();
-    if ctx.half_button(ctx.t(Text::ToMax), host_in_game) {
-        push_command(Command::ValuablesToMax);
-    }
-    ctx.tooltip(Text::HostOnly);
-
-    ui.next_column();
-
-    ctx.header(Text::Extraction);
-    let mut extraction = ctx.cheat.extraction;
-    ui.checkbox(
-        format!("{}###extraction_esp", ctx.t(Text::DisplayThroughWalls)),
-        &mut extraction.esp,
+    split(
+        ctx,
+        menu,
+        |ctx, _| {
+            let ui = ctx.ui;
+            let mut valuables = ctx.cheat.valuables;
+            if ctx.section(Text::Visuals) {
+                ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut valuables.esp);
+                ctx.tooltip(Text::WithinSelectedDistance);
+                let display = format!("{} {}", valuables.esp_distance, ctx.t(Text::Meters));
+                ctx.slider(
+                    Text::DisplayDistance,
+                    5,
+                    500,
+                    &mut valuables.esp_distance,
+                    &display,
+                );
+                ui.checkbox(ctx.t(Text::XrayHighlight), &mut valuables.chams);
+                ctx.tooltip(Text::NotAllHighlighted);
+            }
+            if ctx.section(Text::Value) {
+                ctx.host_checkbox(Text::NoDamageValuables, &mut valuables.unbreakable);
+                ui.text(ctx.t(Text::ChangeValue));
+                let host = ctx.host_in_game();
+                let (zero, max) =
+                    ctx.button_pair((ctx.t(Text::ToZero), host), (ctx.t(Text::ToMax), host));
+                if zero {
+                    push_command(Command::ValuablesToZero);
+                }
+                if max {
+                    push_command(Command::ValuablesToMax);
+                }
+            }
+            ctx.cheat.valuables = valuables;
+        },
+        |ctx, menu| {
+            let ui = ctx.ui;
+            let view = ctx.view;
+            if ctx.section(Text::Extraction) {
+                let mut extraction = ctx.cheat.extraction;
+                ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut extraction.esp);
+                ctx.host_checkbox(Text::FreezeExtract, &mut extraction.freeze);
+                ctx.cheat.extraction = extraction;
+                let can_activate = view.in_game && view.extraction_active == Some(false);
+                if ctx.wide_button(ctx.t(Text::ActivateNext), can_activate) {
+                    push_command(Command::ActivateNextExtraction);
+                }
+            }
+            if ctx.section(Text::SpawnHeader) {
+                let spawn = ctx.t(Text::Spawn);
+                ctx.combo(
+                    "###valuable",
+                    &mut menu.selected_valuable,
+                    &view.valuable_names,
+                    spawn,
+                );
+                ui.same_line();
+                {
+                    let enabled = ctx.host_in_game() && !view.valuable_names.is_empty();
+                    let _disabled = ui.begin_disabled(!enabled);
+                    if ui.button(spawn) {
+                        let value = menu
+                            .valuable_value
+                            .trim()
+                            .parse::<i32>()
+                            .unwrap_or(0)
+                            .max(0);
+                        push_command(Command::SpawnValuable {
+                            index: menu.selected_valuable,
+                            value,
+                        });
+                    }
+                }
+                ctx.tooltip(Text::AvailableIfHost);
+                ui.text(ctx.t(Text::StartingValue));
+                let _width = ui.push_item_width(-f32::MIN_POSITIVE);
+                ui.input_text("###valuable_value", &mut menu.valuable_value)
+                    .hint(ctx.t(Text::ValueHint))
+                    .chars_decimal(true)
+                    .build();
+            }
+        },
     );
-    ctx.host_checkbox(Text::FreezeExtract, &mut extraction.freeze);
-    ctx.cheat.extraction = extraction;
-    let can_activate = view.in_game && view.extraction_active == Some(false);
-    if ctx.wide_button(ctx.t(Text::ActivateNext), can_activate) {
-        push_command(Command::ActivateNextExtraction);
-    }
-
-    ctx.header(Text::SpawnHeader);
-    ctx.combo(
-        "###valuable",
-        &mut menu.selected_valuable,
-        &view.valuable_names,
-    );
-    ui.same_line();
-    {
-        let _disabled = ui.begin_disabled(!host_in_game || view.valuable_names.is_empty());
-        if ui.button(format!("{}###spawn_valuable", ctx.t(Text::Spawn))) {
-            let value = menu
-                .valuable_value
-                .trim()
-                .parse::<i32>()
-                .unwrap_or(0)
-                .max(0);
-            push_command(Command::SpawnValuable {
-                index: menu.selected_valuable,
-                value,
-            });
-        }
-    }
-    ctx.tooltip(Text::AvailableIfHost);
-    ui.text(ctx.t(Text::StartingValue));
-    {
-        let _width = ui.push_item_width(-1.0);
-        ui.input_text("###valuable_value", &mut menu.valuable_value)
-            .hint(ctx.t(Text::ValueHint))
-            .chars_decimal(true)
-            .build();
-    }
-
-    ctx.end_columns();
 }
 
 /// "Items": guns and item spawning.
 pub(super) fn items(menu: &mut Menu, ctx: &mut TabContext<'_>) {
-    let ui = ctx.ui;
-    let view = ctx.view;
-    ctx.columns();
-
-    ctx.header(Text::Guns);
-    let mut items = ctx.cheat.items;
-    ctx.host_checkbox(Text::MaxBatteryGun, &mut items.inf_battery);
-    ui.checkbox(ctx.t(Text::LaserCrosshair), &mut items.laser);
-    ctx.cheat.items = items;
-
-    ui.next_column();
-
-    ctx.header(Text::SpawnHeader);
-    ctx.combo("###item", &mut menu.selected_item, &view.item_names);
-    ui.same_line();
-    {
-        let enabled = !view.is_client && view.in_game && !view.item_names.is_empty();
-        let _disabled = ui.begin_disabled(!enabled);
-        if ui.button(ctx.t(Text::Spawn)) {
-            push_command(Command::SpawnItem(menu.selected_item));
-        }
-    }
-    ctx.tooltip(Text::AvailableIfHost);
-
-    ctx.end_columns();
+    split(
+        ctx,
+        menu,
+        |ctx, _| {
+            let ui = ctx.ui;
+            if !ctx.section(Text::Guns) {
+                return;
+            }
+            let mut items = ctx.cheat.items;
+            ctx.host_checkbox(Text::MaxBatteryGun, &mut items.inf_battery);
+            ui.checkbox(ctx.t(Text::LaserCrosshair), &mut items.laser);
+            ctx.cheat.items = items;
+        },
+        |ctx, menu| {
+            let ui = ctx.ui;
+            let view = ctx.view;
+            if !ctx.section(Text::SpawnHeader) {
+                return;
+            }
+            let spawn = ctx.t(Text::Spawn);
+            ctx.combo("###item", &mut menu.selected_item, &view.item_names, spawn);
+            ui.same_line();
+            {
+                let enabled = ctx.host_in_game() && !view.item_names.is_empty();
+                let _disabled = ui.begin_disabled(!enabled);
+                if ui.button(spawn) {
+                    push_command(Command::SpawnItem(menu.selected_item));
+                }
+            }
+            ctx.tooltip(Text::AvailableIfHost);
+        },
+    );
 }
 
 /// "Level": level counter, next level and the map filter.
 pub(super) fn level(ctx: &mut TabContext<'_>) {
-    let ui = ctx.ui;
-    let view = ctx.view;
-    let host_in_game = !view.is_client && view.in_game;
-    ctx.columns();
-
-    ctx.header(Text::General);
-    let completed = view.levels_completed.unwrap_or(0);
-    ui.text(format!("{}: {completed}", ctx.t(Text::LevelsCompleted)));
-    ui.same_line();
-    {
-        let enabled = host_in_game && view.levels_completed.is_some();
-        let _repeat = ui.push_button_repeat(true);
-        {
-            let _disabled = ui.begin_disabled(!enabled || completed <= 0);
-            if ui.small_button(" - ") {
-                push_command(Command::AddLevelsCompleted(-1));
+    split(
+        ctx,
+        &mut (),
+        |ctx, ()| {
+            let ui = ctx.ui;
+            let view = ctx.view;
+            if !ctx.section(Text::General) {
+                return;
             }
-        }
-        ui.same_line();
-        let _disabled = ui.begin_disabled(!enabled || completed >= 100);
-        if ui.small_button(" + ") {
-            push_command(Command::AddLevelsCompleted(1));
-        }
-    }
-    if ctx.wide_button(ctx.t(Text::NextLevel), host_in_game) {
-        push_command(Command::NextLevel);
-    }
-
-    ui.next_column();
-
-    ctx.header(Text::MapFilter);
-    ui.text_wrapped(ctx.t(Text::MapFilterHint));
-    let allowed = view.levels.iter().filter(|level| !level.banned).count();
-    for (index, level) in view.levels.iter().enumerate() {
-        // The last allowed map cannot be banned.
-        let locked = view.is_client || (!level.banned && allowed <= 1);
-        let _disabled = ui.begin_disabled(locked);
-        let label = if level.banned {
-            format!("[x] {}###level{index}", level.name)
-        } else {
-            format!("[ ] {}###level{index}", level.name)
-        };
-        if ui
-            .selectable_config(label)
-            .selected(level.banned && !view.is_client)
-            .build()
-        {
-            push_command(Command::ToggleLevelBan(index));
-        }
-    }
-
-    ctx.end_columns();
+            let completed = view.levels_completed.unwrap_or(0);
+            let enabled = ctx.host_in_game() && view.levels_completed.is_some();
+            ui.text(ctx.t(Text::LevelsCompleted));
+            {
+                let _repeat = ui.push_button_repeat(true);
+                {
+                    let _disabled = ui.begin_disabled(!enabled || completed <= 0);
+                    if ui.button("-###levels_minus") {
+                        push_command(Command::AddLevelsCompleted(-1));
+                    }
+                }
+                ui.same_line();
+                ui.text(completed.to_string());
+                ui.same_line();
+                let _disabled = ui.begin_disabled(!enabled || completed >= 100);
+                if ui.button("+###levels_plus") {
+                    push_command(Command::AddLevelsCompleted(1));
+                }
+            }
+            if ctx.wide_button(ctx.t(Text::NextLevel), ctx.host_in_game()) {
+                push_command(Command::NextLevel);
+            }
+        },
+        |ctx, ()| {
+            let ui = ctx.ui;
+            let view = ctx.view;
+            if !ctx.section(Text::MapFilter) {
+                return;
+            }
+            ui.text_wrapped(ctx.t(Text::MapFilterHint));
+            let allowed = view.levels.iter().filter(|level| !level.banned).count();
+            for (index, level) in view.levels.iter().enumerate() {
+                // The last allowed map cannot be banned.
+                let locked = view.is_client || (!level.banned && allowed <= 1);
+                let _disabled = ui.begin_disabled(locked);
+                let mut banned = level.banned;
+                if ui.checkbox(format!("{}###level{index}", level.name), &mut banned) {
+                    push_command(Command::ToggleLevelBan(index));
+                }
+            }
+        },
+    );
 }
 
 /// "Miscellaneous": truck, cosmetics and currency.
 pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
-    let ui = ctx.ui;
-    let view = ctx.view;
-    let host_in_game = !view.is_client && view.in_game;
-    ctx.columns();
-
-    ctx.header(Text::Truck);
-    ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut ctx.cheat.truck.esp);
-    let can_teleport = view.in_game && view.truck_available && !view.local_dead;
-    if ctx.wide_button(ctx.t(Text::TeleportTruck), can_teleport) {
-        push_command(Command::TeleportToTruck);
-    }
-
-    ctx.header(Text::Cosmetics);
-    if ctx.half_button(ctx.t(Text::UnlockAll), true) {
-        push_command(Command::UnlockAllCosmetics);
-    }
-    ui.same_line();
-    if ctx.half_button(ctx.t(Text::ResetCosmetic), true) {
-        push_command(Command::ResetCosmetics);
-    }
-    let mut cosmetics = ctx.cheat.cosmetics;
-    ui.checkbox(
-        ctx.t(Text::RemoveCosmeticLimit),
-        &mut cosmetics.remove_limit,
-    );
-    ctx.tooltip(Text::EnableBeforeLevel);
-    ui.checkbox(ctx.t(Text::CosmeticBoxesEsp), &mut cosmetics.boxes_esp);
-    ctx.tooltip(Text::DisplayThroughWalls);
-    ctx.cheat.cosmetics = cosmetics;
-    if ctx.wide_button(ctx.t(Text::TeleportFarthestBox), host_in_game) {
-        push_command(Command::TeleportFarthestBox);
-    }
-    ctx.tooltip(Text::AvailableIfHost);
-    ui.text(ctx.t(Text::CosmeticBox));
-    let rarity_names: Vec<String> = RARITIES.iter().map(|r| ctx.t(*r).to_owned()).collect();
-    ctx.combo("###rarity", &mut menu.selected_rarity, &rarity_names);
-    ui.same_line();
-    {
-        let _disabled = ui.begin_disabled(!host_in_game);
-        if ui.button(format!("{}###spawn_box", ctx.t(Text::Spawn))) {
-            push_command(Command::SpawnCosmeticBox(menu.selected_rarity));
-        }
-    }
-    ctx.tooltip(Text::AvailableIfHost);
-
-    ui.next_column();
-
-    ctx.header(Text::Currency);
-    let current = view
-        .currency
-        .map_or_else(|| "-".to_owned(), |value| format!("${value}K"));
-    ui.text(format!("{}: {current}", ctx.t(Text::Current)));
-    let set_width = ui.calc_text_size(ctx.t(Text::Set))[0]
-        + ui.clone_style().frame_padding[0] * 2.0
-        + ui.clone_style().item_spacing[0];
-    {
-        let _width = ui.push_item_width((ui.content_region_avail()[0] - set_width).max(50.0));
-        ui.input_text("###currency", &mut menu.currency_input)
-            .hint(ctx.t(Text::CurrencyHint))
-            .chars_decimal(true)
-            .build();
-    }
-    ui.same_line();
-    {
-        let value = menu.currency_input.trim().parse::<i32>().ok();
-        let _disabled = ui.begin_disabled(!host_in_game || value.is_none());
-        if ui.button(ctx.t(Text::Set)) {
-            if let Some(value) = value {
-                push_command(Command::SetCurrency(value));
+    split(
+        ctx,
+        menu,
+        |ctx, menu| {
+            let ui = ctx.ui;
+            let view = ctx.view;
+            if ctx.section(Text::Truck) {
+                ui.checkbox(ctx.t(Text::DisplayThroughWalls), &mut ctx.cheat.truck.esp);
+                let can_teleport = view.in_game && view.truck_available && !view.local_dead;
+                if ctx.wide_button(ctx.t(Text::TeleportTruck), can_teleport) {
+                    push_command(Command::TeleportToTruck);
+                }
             }
-        }
-    }
-    ctx.tooltip(Text::AvailableIfHost);
-
-    ctx.end_columns();
+            if ctx.section(Text::Cosmetics) {
+                let (unlock, reset) = ctx.button_pair(
+                    (ctx.t(Text::UnlockAll), true),
+                    (ctx.t(Text::ResetCosmetic), true),
+                );
+                if unlock {
+                    push_command(Command::UnlockAllCosmetics);
+                }
+                if reset {
+                    push_command(Command::ResetCosmetics);
+                }
+                let mut cosmetics = ctx.cheat.cosmetics;
+                ui.checkbox(
+                    ctx.t(Text::RemoveCosmeticLimit),
+                    &mut cosmetics.remove_limit,
+                );
+                ctx.tooltip(Text::EnableBeforeLevel);
+                ui.checkbox(ctx.t(Text::CosmeticBoxesEsp), &mut cosmetics.boxes_esp);
+                ctx.tooltip(Text::DisplayThroughWalls);
+                ctx.cheat.cosmetics = cosmetics;
+                if ctx.wide_button(ctx.t(Text::TeleportFarthestBox), ctx.host_in_game()) {
+                    push_command(Command::TeleportFarthestBox);
+                }
+                ctx.tooltip(Text::AvailableIfHost);
+                ui.text(ctx.t(Text::CosmeticBox));
+                let spawn = ctx.t(Text::Spawn);
+                let names: Vec<String> = RARITIES.iter().map(|r| ctx.t(*r).to_owned()).collect();
+                ctx.combo("###rarity", &mut menu.selected_rarity, &names, spawn);
+                ui.same_line();
+                {
+                    let _disabled = ui.begin_disabled(!ctx.host_in_game());
+                    if ui.button(format!("{spawn}###spawn_box")) {
+                        push_command(Command::SpawnCosmeticBox(menu.selected_rarity));
+                    }
+                }
+                ctx.tooltip(Text::AvailableIfHost);
+            }
+        },
+        |ctx, menu| {
+            let ui = ctx.ui;
+            let view = ctx.view;
+            if !ctx.section(Text::Currency) {
+                return;
+            }
+            let current = view
+                .currency
+                .map_or_else(|| "-".to_owned(), |value| format!("${value}K"));
+            ui.text(format!("{}: {current}", ctx.t(Text::Current)));
+            let set = ctx.t(Text::Set);
+            ctx.input_before_button(
+                "###currency",
+                &mut menu.currency_input,
+                Text::CurrencyHint,
+                set,
+            );
+            ui.same_line();
+            {
+                let value = menu.currency_input.trim().parse::<i32>().ok();
+                let _disabled = ui.begin_disabled(!ctx.host_in_game() || value.is_none());
+                if ui.button(set) {
+                    if let Some(value) = value {
+                        push_command(Command::SetCurrency(value));
+                    }
+                }
+            }
+            ctx.tooltip(Text::AvailableIfHost);
+        },
+    );
 }
 
 /// "Settings": language, hotkey, ESP colors and profiles.
 pub(super) fn settings(menu: &mut Menu, ctx: &mut TabContext<'_>) {
-    let ui = ctx.ui;
-    let lang = ctx.lang;
-    ctx.columns();
+    split(ctx, menu, settings_general, settings_profiles);
+}
 
-    ctx.header(Text::SettingsHeader);
+fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
     let mut app = settings::app();
-    let app_before = app;
-    ui.text(ctx.t(Text::Language));
-    let names: Vec<&str> = Language::ALL.iter().map(|l| l.native_name()).collect();
-    let mut index = Language::ALL
-        .iter()
-        .position(|l| *l == app.language)
-        .unwrap_or(0);
-    {
-        let _width = ui.push_item_width(-1.0);
-        if ui.combo_simple_string("###language", &mut index, &names) {
+    let before = app;
+
+    if ctx.section(Text::SettingsHeader) {
+        let names: Vec<&str> = Language::ALL.iter().map(|l| l.native_name()).collect();
+        let mut index = Language::ALL
+            .iter()
+            .position(|l| *l == app.language)
+            .unwrap_or(0);
+        if ui.combo_simple_string(ctx.t(Text::Language), &mut index, &names) {
             if let Some(&selected) = Language::ALL.get(index) {
                 app.language = selected;
             }
         }
+        let hotkey = if menu.capturing_hotkey {
+            ctx.t(Text::PressAnyKey).to_owned()
+        } else {
+            key_name(app.menu_key)
+        };
+        let width = ui.calc_item_width();
+        if ui.button_with_size(format!("{hotkey}###hotkey"), [width, 0.0]) {
+            menu.capturing_hotkey = true;
+        }
+        ui.same_line();
+        ui.text(ctx.t(Text::MenuHotkey));
+        ui.checkbox(ctx.t(Text::DarkenBackground), &mut app.darken_background);
     }
-    let hotkey_label = if menu.capturing_hotkey {
-        format!("{}###hotkey", ctx.t(Text::PressAnyKey))
-    } else {
-        format!("{}###hotkey", key_name(app.menu_key))
-    };
-    if ui.button(hotkey_label) {
-        menu.capturing_hotkey = true;
-    }
-    ui.same_line();
-    ui.text(ctx.t(Text::MenuHotkey));
-    ui.checkbox(ctx.t(Text::DarkenBackground), &mut app.darken_background);
 
-    ctx.header(Text::EspColors);
-    let colors = &mut app.esp_colors;
-    ui.color_edit4(ctx.t(Text::ColorEnemies), &mut colors.enemies);
-    ui.color_edit4(ctx.t(Text::ColorPlayers), &mut colors.players);
-    ui.color_edit4(ctx.t(Text::ColorValuables), &mut colors.valuables);
-    ui.color_edit4(
-        ctx.t(Text::ColorExtractionActive),
-        &mut colors.extraction_active,
-    );
-    ui.color_edit4(
-        ctx.t(Text::ColorExtractionInactive),
-        &mut colors.extraction_inactive,
-    );
-    ui.color_edit4(ctx.t(Text::ColorTruck), &mut colors.truck);
-    if ctx.wide_button(ctx.t(Text::ResetColors), true) {
-        *colors = EspColors::DEFAULT;
+    if ctx.section(Text::EspColors) {
+        let colors = &mut app.esp_colors;
+        for (label, color) in [
+            (Text::ColorEnemies, &mut colors.enemies),
+            (Text::ColorPlayers, &mut colors.players),
+            (Text::ColorValuables, &mut colors.valuables),
+            (Text::ColorExtractionActive, &mut colors.extraction_active),
+            (
+                Text::ColorExtractionInactive,
+                &mut colors.extraction_inactive,
+            ),
+            (Text::ColorTruck, &mut colors.truck),
+        ] {
+            ui.color_edit4_config(ctx.t(label), color)
+                .inputs(false)
+                .build();
+        }
+        if ctx.wide_button(ctx.t(Text::ResetColors), true) {
+            *colors = EspColors::DEFAULT;
+        }
     }
-    if app != app_before {
-        // The hotkey may have been reassigned by the capture in the meantime, so only this tab's fields are merged.
+
+    if app != before {
+        // The hotkey may have been reassigned by the capture in the meantime, so only this panel's fields are merged.
         let mut current = settings::app();
         current.language = app.language;
         current.darken_background = app.darken_background;
@@ -704,17 +812,20 @@ pub(super) fn settings(menu: &mut Menu, ctx: &mut TabContext<'_>) {
         settings::set_app(current);
         save_app_settings();
     }
+}
 
-    ui.next_column();
-
-    ctx.header(Text::Profile);
+fn settings_profiles(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    let lang = ctx.lang;
+    if !ctx.section(Text::Profile) {
+        return;
+    }
     ui.text_disabled(ctx.t(Text::DefaultHint));
-    ui.text(ctx.t(Text::ProfileName));
-    let load_width = ui.calc_text_size(ctx.t(Text::Load))[0]
-        + ui.clone_style().frame_padding[0] * 2.0
-        + ui.clone_style().item_spacing[0];
+
+    let load = ctx.t(Text::Load);
     {
-        let _width = ui.push_item_width((ui.content_region_avail()[0] - load_width).max(50.0));
+        let width = ui.content_region_avail()[0] - ctx.button_width(load);
+        let _width = ui.push_item_width(width.max(50.0));
         if menu.profiles.is_empty() {
             let _disabled = ui.begin_disabled(true);
             let mut none = 0;
@@ -728,39 +839,37 @@ pub(super) fn settings(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     ui.same_line();
     {
         let _disabled = ui.begin_disabled(selected.is_none());
-        if ui.button(ctx.t(Text::Load)) {
+        if ui.button(load) {
             if let Some(name) = &selected {
                 let result = config::load_profile(name);
                 menu.report(lang, Text::Loaded, result);
             }
         }
     }
-    if ctx.half_button(
-        &format!("{}###save_selected", ctx.t(Text::Save)),
-        selected.is_some(),
-    ) {
-        if let Some(name) = &selected {
+    let save_selected = format!("{}###save_selected", ctx.t(Text::Save));
+    let (save, delete) = ctx.button_pair(
+        (&save_selected, selected.is_some()),
+        (ctx.t(Text::Delete), selected.is_some()),
+    );
+    if let Some(name) = &selected {
+        if save {
             // The current widget edits are committed first, so the saved file matches what is on screen.
             settings::set_cheat(*ctx.cheat);
             let result = config::save_profile(name);
             menu.report(lang, Text::Saved, result);
         }
-    }
-    ui.same_line();
-    if ctx.half_button(ctx.t(Text::Delete), selected.is_some()) {
-        if let Some(name) = &selected {
+        if delete {
             let result = config::delete_profile(name);
             menu.report(lang, Text::Deleted, result);
             menu.refresh_profiles();
         }
     }
 
+    ui.spacing();
     ui.text(ctx.t(Text::SaveAs));
-    let save_width = ui.calc_text_size(ctx.t(Text::Save))[0]
-        + ui.clone_style().frame_padding[0] * 2.0
-        + ui.clone_style().item_spacing[0];
     {
-        let _width = ui.push_item_width((ui.content_region_avail()[0] - save_width).max(50.0));
+        let width = ui.content_region_avail()[0] - ctx.button_width(ctx.t(Text::Save));
+        let _width = ui.push_item_width(width.max(50.0));
         ui.input_text("###new_profile", &mut menu.new_profile_name)
             .hint(ctx.t(Text::ProfileNameHint))
             .build();
@@ -784,6 +893,7 @@ pub(super) fn settings(menu: &mut Menu, ctx: &mut TabContext<'_>) {
         ui.text_disabled(ctx.t(Text::InvalidProfileName));
     }
 
+    ui.spacing();
     if ctx.wide_button(ctx.t(Text::ResetDefaults), true) {
         *ctx.cheat = CheatSettings::DEFAULT;
     }
@@ -795,6 +905,4 @@ pub(super) fn settings(menu: &mut Menu, ctx: &mut TabContext<'_>) {
             menu.status = None;
         }
     }
-
-    ctx.end_columns();
 }

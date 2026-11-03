@@ -25,7 +25,12 @@ use crate::input;
 use crate::settings::{self, Language, MENU_TOGGLE_REQUESTED, MENU_VISIBLE};
 
 /// Pixel size of the interface font.
-const FONT_SIZE: f32 = 17.0;
+const FONT_SIZE: f32 = 16.0;
+/// JetBrains Mono Regular, embedded so the menu does not depend on fonts installed on the player's system. It covers Latin and Cyrillic.
+const FONT_DATA: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/resources/fonts/JetBrainsMono-Regular.ttf"
+));
 /// How long a profile operation result stays on screen.
 const STATUS_DURATION: Duration = Duration::from_secs(3);
 /// `VK_ESCAPE`: cancels hotkey capture.
@@ -152,23 +157,15 @@ impl ImguiRenderLoop for Menu {
         io.mouse_draw_cursor = false;
         io.config_flags |= ConfigFlags::NO_MOUSE_CURSOR_CHANGE;
 
-        match load_system_font() {
-            Some(data) => {
-                ctx.fonts().add_font(&[FontSource::TtfData {
-                    data: &data,
-                    size_pixels: FONT_SIZE,
-                    config: Some(FontConfig {
-                        glyph_ranges: FontGlyphRanges::cyrillic(),
-                        ..FontConfig::default()
-                    }),
-                }]);
-            }
-            None => {
-                crate::log_warn!("system font not found, Cyrillic text will not render");
-                ctx.fonts()
-                    .add_font(&[FontSource::DefaultFontData { config: None }]);
-            }
-        }
+        ctx.fonts().add_font(&[FontSource::TtfData {
+            data: FONT_DATA,
+            size_pixels: FONT_SIZE,
+            config: Some(FontConfig {
+                // Latin, Latin-1 (includes `°`) and Cyrillic.
+                glyph_ranges: FontGlyphRanges::cyrillic(),
+                ..FontConfig::default()
+            }),
+        }]);
         crate::log_info!("ImGui context initialized");
     }
 
@@ -203,7 +200,7 @@ impl ImguiRenderLoop for Menu {
         let before = cheat;
 
         ui.window("REPO Cheat Menu")
-            .size([820.0, 560.0], Condition::FirstUseEver)
+            .size([860.0, 600.0], Condition::FirstUseEver)
             .collapsible(false)
             .build(|| {
                 let Some(_tabs) = ui.tab_bar("tabs") else {
@@ -246,15 +243,6 @@ impl ImguiRenderLoop for Menu {
             MessageFilter::empty()
         }
     }
-}
-
-/// Reads a TrueType font with Cyrillic glyphs from the Windows fonts directory.
-fn load_system_font() -> Option<Vec<u8>> {
-    let windir =
-        std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    ["segoeui.ttf", "arial.ttf", "tahoma.ttf"]
-        .iter()
-        .find_map(|name| std::fs::read(windir.join("Fonts").join(name)).ok())
 }
 
 /// Returns a human-readable name of a virtual key, e.g. `~` or `F5`.

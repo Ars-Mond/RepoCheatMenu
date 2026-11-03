@@ -92,7 +92,7 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
 
 Differences from the original:
 
-- The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and the system Segoe UI font, ESP icons are simple shapes.
+- The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and the JetBrains Mono font embedded in the DLL (`resources/fonts`), ESP icons are simple shapes.
 - X-ray highlighting uses Unity's built-in `Hidden/Internal-Colored` shader instead of the shader from the original asset bundle.
 - The map filter overrides the game's level choice only while at least one map is banned.
 - The "blind enemies" option was already disabled in the original menu and was not ported.

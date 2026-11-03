@@ -174,7 +174,6 @@ texts! {
     ResetColors => ("Reset colors", "Сбросить цвета"),
 
     Profile => ("PROFILE", "ПРОФИЛЬ"),
-    ProfileName => ("Profile", "Профиль"),
     SaveAs => ("Save as", "Сохранить как"),
     ProfileNameHint => ("profile name", "имя профиля"),
     Load => ("Load", "Загрузить"),
