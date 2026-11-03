@@ -372,6 +372,7 @@ mono_class! {
     pub(crate) struct ValuableObject in valuable_object = (ASM, c"", c"ValuableObject") {
         field phys_grab_object: PhysGrabObject = c"physGrabObject";
         field dollar_value_current: f32 = c"dollarValueCurrent";
+        field dollar_value_original: f32 = c"dollarValueOriginal";
         field dollar_value_override: i32 = c"dollarValueOverride";
     }
 }

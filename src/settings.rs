@@ -75,9 +75,14 @@ impl EspMode {
         matches!(self, EspMode::XRay | EspMode::TextXRay)
     }
 
-    /// Whether screen-space markers (text or box) are collected.
+    /// Whether a vertical health or durability bar is drawn next to the object: with a box or with x-ray.
+    pub(crate) fn bar(self) -> bool {
+        self.boxed() || self.xray()
+    }
+
+    /// Whether screen-space markers (text, box or bar) are collected.
     pub(crate) fn markers(self) -> bool {
-        self.text() || self.boxed()
+        self.text() || self.bar()
     }
 }
 
@@ -506,7 +511,8 @@ mod tests {
         assert!(!EspMode::Off.markers() && !EspMode::Off.xray());
         assert!(EspMode::Text.text() && !EspMode::Text.boxed());
         assert!(EspMode::TextBox.text() && EspMode::TextBox.boxed());
-        assert!(EspMode::XRay.xray() && !EspMode::XRay.markers());
+        assert!(EspMode::XRay.xray() && EspMode::XRay.bar() && EspMode::XRay.markers());
+        assert!(EspMode::Box.bar() && !EspMode::Text.bar());
         assert!(EspMode::TextXRay.text() && EspMode::TextXRay.xray() && !EspMode::TextXRay.boxed());
     }
 

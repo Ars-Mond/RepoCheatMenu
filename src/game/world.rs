@@ -1994,13 +1994,13 @@ fn valuable_marker(
             read(grab.bounding_box()),
         )
     };
-    let rect = if parts.boxed {
+    let rect = if parts.boxed || parts.bar {
         projector.rect(&Bounds::from_size(center, size))?
     } else {
         None
     };
     let pos = projector.point(mid)?;
-    // A box is shown while it overlaps the screen; a label alone needs its anchor on screen.
+    // A box or bar is shown while it overlaps the screen; a label alone needs its anchor on screen.
     let Some(pos) = pos
         .or_else(|| rect.map(|r| [(r.min[0] + r.max[0]) / 2.0, r.min[1]]))
         .filter(|_| rect.is_some() || parts.text && pos.is_some())
@@ -2014,6 +2014,13 @@ fn valuable_marker(
         .unwrap_or(name)
         .trim()
         .to_owned();
+    // SAFETY: `valuable` is live.
+    let (value, original_value) = unsafe {
+        (
+            read(valuable.dollar_value_current()),
+            read(valuable.dollar_value_original()),
+        )
+    };
     Ok(Some((
         distance,
         EspMarker::Valuable {
@@ -2021,8 +2028,8 @@ fn valuable_marker(
             rect,
             parts,
             name,
-            // SAFETY: `valuable` is live.
-            value: unsafe { read(valuable.dollar_value_current()) },
+            value,
+            original_value,
         },
     )))
 }

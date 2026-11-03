@@ -19,6 +19,8 @@ const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// Color of dead players and completed extraction points.
 const GREY: [f32; 4] = [0.33, 0.33, 0.33, 1.0];
+/// Horizontal distance from the right edge of a marker box to its health or durability bar.
+const BAR_GAP: f32 = 6.0;
 /// Label size of cosmetic boxes, which have no setting of their own.
 const COSMETIC_TEXT_SIZE: f32 = 13.0;
 /// Cosmetic box colors and labels by rarity.
@@ -180,12 +182,13 @@ impl Painter<'_> {
                 parts,
                 name,
                 value,
+                original_value,
             } => self.valuable(
                 *pos,
                 *rect,
                 *parts,
                 name,
-                *value,
+                (*value, *original_value),
                 colors.valuables,
                 sizes.valuables,
             ),
@@ -257,34 +260,16 @@ impl Painter<'_> {
     ) {
         let (min, max) = self.rect(rect);
         let center_x = (min[0] + max[0]) / 2.0;
-        let ratio = health.map(|(current, max_health)| {
-            if max_health > 0 {
-                // Health values are small integers, so the conversion is exact.
-                (current as f32 / max_health as f32).clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        });
+        // Health values are small integers, so the conversions are exact.
+        let ratio =
+            health.map(|(current, max_health)| fill_ratio(current as f32, max_health as f32));
 
         if parts.boxed {
             self.list.add_rect(min, max, BLACK).thickness(3.0).build();
             self.list.add_rect(min, max, color).thickness(1.0).build();
-            if let Some(ratio) = ratio {
-                let x = min[0] - 6.0;
-                let height = max[1] - min[1];
-                self.list
-                    .add_line([x, min[1]], [x, max[1]], BLACK)
-                    .thickness(5.0)
-                    .build();
-                self.list
-                    .add_line(
-                        [x, max[1] - height * ratio],
-                        [x, max[1]],
-                        health_color(ratio),
-                    )
-                    .thickness(3.0)
-                    .build();
-            }
+        }
+        if let Some(ratio) = ratio.filter(|_| parts.bar) {
+            self.bar(min, max, ratio);
         }
 
         if parts.text {
@@ -323,6 +308,7 @@ impl Painter<'_> {
         }
     }
 
+    /// A valuable: optional box, durability bar and label; `value` is `(current, original)`.
     #[allow(
         clippy::too_many_arguments,
         reason = "mirrors the marker fields one to one"
@@ -333,13 +319,16 @@ impl Painter<'_> {
         rect: Option<ScreenRect>,
         parts: MarkerParts,
         name: &str,
-        value: f32,
+        (value, original_value): (f32, f32),
         color: [f32; 4],
         text_size: f32,
     ) {
-        let anchor = match rect.filter(|_| parts.boxed) {
-            Some(rect) => {
-                let (min, max) = self.rect(rect);
+        let screen_rect = rect.map(|rect| self.rect(rect));
+        if let Some((min, max)) = screen_rect.filter(|_| parts.bar) {
+            self.bar(min, max, fill_ratio(value, original_value));
+        }
+        let anchor = match screen_rect.filter(|_| parts.boxed) {
+            Some((min, max)) => {
                 self.list.add_rect(min, max, BLACK).thickness(3.0).build();
                 self.list.add_rect(min, max, color).thickness(1.0).build();
                 [(min[0] + max[0]) / 2.0, min[1] - 2.0]
@@ -357,6 +346,24 @@ impl Painter<'_> {
                 VAlign::Above,
             );
         }
+    }
+
+    /// A vertical bar just right of the screen box `min..max`, filled from the bottom by `ratio` and colored from red to green.
+    fn bar(&self, min: [f32; 2], max: [f32; 2], ratio: f32) {
+        let x = max[0] + BAR_GAP;
+        let height = max[1] - min[1];
+        self.list
+            .add_line([x, min[1]], [x, max[1]], BLACK)
+            .thickness(5.0)
+            .build();
+        self.list
+            .add_line(
+                [x, max[1] - height * ratio],
+                [x, max[1]],
+                health_color(ratio),
+            )
+            .thickness(3.0)
+            .build();
     }
 
     /// Text with a one-pixel black outline.
@@ -405,9 +412,28 @@ fn health_color(ratio: f32) -> [f32; 4] {
     [1.0 - ratio, ratio, 0.0, 1.0]
 }
 
+/// Share of `max` that `current` makes up, clamped to `0.0..=1.0`; `0.0` when `max` is not positive.
+///
+/// Values above the maximum (a valuable priced up by the menu) show a full bar.
+fn fill_ratio(current: f32, max: f32) -> f32 {
+    if max > 0.0 {
+        (current / max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_ratio_is_clamped() {
+        assert_eq!(fill_ratio(50.0, 200.0), 0.25);
+        assert_eq!(fill_ratio(-5.0, 100.0), 0.0);
+        assert_eq!(fill_ratio(999_999.0, 100.0), 1.0);
+        assert_eq!(fill_ratio(10.0, 0.0), 0.0);
+    }
 
     #[test]
     fn health_color_goes_from_red_to_green() {

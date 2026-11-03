@@ -264,6 +264,8 @@ pub(crate) struct ScreenRect {
 pub(crate) struct MarkerParts {
     pub(crate) text: bool,
     pub(crate) boxed: bool,
+    /// Vertical health or durability bar on the right of the object.
+    pub(crate) bar: bool,
 }
 
 impl From<crate::settings::EspMode> for MarkerParts {
@@ -271,6 +273,7 @@ impl From<crate::settings::EspMode> for MarkerParts {
         Self {
             text: mode.text(),
             boxed: mode.boxed(),
+            bar: mode.bar(),
         }
     }
 }
@@ -296,11 +299,13 @@ pub(crate) enum EspMarker {
     Valuable {
         /// Label anchor: the object's mid point.
         pos: [f32; 2],
-        /// Screen box, present when boxes are enabled and the object is on screen.
+        /// Screen box, present when a box or a bar is enabled and the object is on screen.
         rect: Option<ScreenRect>,
         parts: MarkerParts,
         name: String,
         value: f32,
+        /// Value before any damage; `value / original_value` is the durability shown by the bar.
+        original_value: f32,
     },
     Extraction {
         pos: [f32; 2],

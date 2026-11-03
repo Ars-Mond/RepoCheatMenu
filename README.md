@@ -98,7 +98,7 @@ Differences from the original:
 
 - The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and the JetBrains Mono font embedded in the DLL (`resources/fonts`), ESP icons are simple shapes.
 - X-ray highlighting uses Unity's built-in `Hidden/Internal-Colored` shader, tinted with the ESP color of each group, instead of the shader from the original asset bundle; enemies can be highlighted too.
-- ESP of enemies, players and valuables has one mode selector: off, text, box, text + box, x-ray, text + x-ray.
+- ESP of enemies, players and valuables has one mode selector: off, text, box, text + box, x-ray, text + x-ray. Box and x-ray modes add a vertical bar on the right with health (enemies, players) or durability (valuables).
 - The map filter overrides the game's level choice only while at least one map is banned.
 - "Enemies ignore me" uses the game's tester no-aggro list (`EnemyDirector.debugNoVision`) instead of the original disabled option; enemies still react to noise.
 
