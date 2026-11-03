@@ -7,6 +7,7 @@
 repo_cheat_menu.log
 repo_cheat_menu.toml
 /configs/
+/cosmetic_backups/
 
 # Game assemblies kept locally for decompilation; they belong to the game and are not redistributed
 /disasm/

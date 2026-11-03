@@ -10,6 +10,7 @@
 //!
 //! Diagnostics are written to `repo_cheat_menu.log` in the game directory.
 
+mod backup;
 mod config;
 mod game;
 mod hook;

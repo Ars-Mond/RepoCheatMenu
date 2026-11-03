@@ -3,21 +3,29 @@
 //! Each tab has two columns of collapsible sections, in the order of the original menu.
 //! Columns are child windows, so their contents lay out independently of each other.
 
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
 use hudhook::imgui::{ItemHoveredFlags, StyleColor, TreeNodeFlags, Ui};
 
 use super::lang::Text;
 use super::{Menu, key_name, save_app_settings};
-use crate::config;
 use crate::game::state::{
-    COSMETIC_RARITIES, Command, CosmeticInfo, GameView, HealthPackKind, MAX_TOKENS_PER_ADD,
-    ObjectId, UpgradeKind, UsableItem, push_command,
+    BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, GameView,
+    HealthPackKind, MAX_TOKENS_PER_ADD, ObjectId, UpgradeKind, UsableItem, push_command,
+    take_backup_result,
 };
 use crate::settings::{
     self, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes, Language,
 };
+use crate::{backup, config, input};
 
 /// Share of the column width given to sliders and other labelled widgets; the rest is left for the label.
 const ITEM_WIDTH_SHARE: f32 = 0.55;
+/// `VK_SHIFT`: either Shift key.
+const VK_SHIFT: i32 = 0x10;
+/// `VK_CONTROL`: either Ctrl key.
+const VK_CONTROL: i32 = 0x11;
 
 /// Everything a tab needs to draw itself.
 pub(super) struct TabContext<'a> {
@@ -739,6 +747,11 @@ pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     );
 }
 
+/// How often the backup list is re-read from disk while its section is shown, so files added or removed by hand appear.
+const BACKUP_LIST_REFRESH: Duration = Duration::from_secs(2);
+/// How long a backup operation result stays on screen; longer than profile results because it shows file names.
+const BACKUP_STATUS_DURATION: Duration = Duration::from_secs(6);
+
 /// Text colors of cosmetic rarities, by rarity index.
 const RARITY_COLORS: [[f32; 4]; COSMETIC_RARITIES] = [
     [0.85, 0.85, 0.85, 1.0],
@@ -754,19 +767,68 @@ struct CosmeticFilter {
     /// `0` matches every rarity, otherwise rarity index + 1.
     rarity: usize,
     only_locked: bool,
-    show_unfinished: bool,
+    /// Hides cosmetics whose development stage is not `Finalized`.
+    hide_unfinished: bool,
 }
 
 impl CosmeticFilter {
     /// Whether a catalog entry is listed.
     fn matches(&self, info: &CosmeticInfo, unlocked: bool) -> bool {
-        (self.show_unfinished || info.finalized)
+        !(self.hide_unfinished && info.stage != CosmeticStage::Finalized)
             && (self.rarity == 0 || self.rarity == info.rarity + 1)
             && !(self.only_locked && unlocked)
             && (self.query.is_empty()
                 || info.name.to_lowercase().contains(&self.query)
                 || info.type_name.to_lowercase().contains(&self.query))
     }
+}
+
+/// Modifier keys held during a click.
+#[derive(Clone, Copy, Debug, Default)]
+struct Modifiers {
+    ctrl: bool,
+    shift: bool,
+}
+
+/// Updates a list selection after a click on row `clicked`, the way file lists do.
+///
+/// A plain click selects only that row, Ctrl toggles it, Shift selects the rows between the anchor and it, and Ctrl+Shift adds that range to the selection.
+/// `rows` is the displayed order. Rows rejected by `selectable` are never selected, but clicking them still moves the anchor.
+/// The anchor stays put during Shift clicks, so a range can be resized from the same row.
+fn select_click(
+    selection: &mut BTreeSet<usize>,
+    anchor: &mut Option<usize>,
+    rows: &[usize],
+    clicked: usize,
+    modifiers: Modifiers,
+    selectable: impl Fn(usize) -> bool,
+) {
+    let position = |row: usize| rows.iter().position(|&r| r == row);
+    let range = if modifiers.shift {
+        anchor.and_then(position).zip(position(clicked))
+    } else {
+        None
+    };
+    if let Some((from, to)) = range {
+        if !modifiers.ctrl {
+            selection.clear();
+        }
+        let span = rows.get(from.min(to)..=from.max(to)).unwrap_or(&[]);
+        selection.extend(span.iter().copied().filter(|&row| selectable(row)));
+        return;
+    }
+
+    if modifiers.ctrl {
+        if selectable(clicked) && !selection.remove(&clicked) {
+            selection.insert(clicked);
+        }
+    } else {
+        selection.clear();
+        if selectable(clicked) {
+            selection.insert(clicked);
+        }
+    }
+    *anchor = Some(clicked);
 }
 
 /// "Cosmetics": skins, tokens and cosmetic boxes.
@@ -776,6 +838,7 @@ pub(super) fn cosmetics(menu: &mut Menu, ctx: &mut TabContext<'_>) {
         menu,
         |ctx, menu| {
             cosmetic_tokens(ctx, menu);
+            cosmetic_backups(ctx, menu);
             cosmetic_boxes(ctx, menu);
         },
         cosmetic_catalog,
@@ -816,6 +879,74 @@ fn cosmetic_tokens(ctx: &mut TabContext<'_>, menu: &mut Menu) {
     }
     if remove {
         push_command(Command::RemoveCosmeticToken);
+    }
+}
+
+/// Backing up the game's cosmetics save file and restoring a backup.
+fn cosmetic_backups(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    if let Some(result) = take_backup_result() {
+        let message = match result {
+            BackupResult::Created(name) => format!("{}: {name}", ctx.t(Text::BackupCreated)),
+            BackupResult::Restored { name, previous } => {
+                let mut message = format!("{}: {name}", ctx.t(Text::BackupRestored));
+                if let Some(previous) = previous {
+                    message.push_str(&format!("\n{}: {previous}", ctx.t(Text::PreviousSavedAs)));
+                }
+                message
+            }
+            BackupResult::Failed(error) => format!("{}: {error}", ctx.t(Text::Failed)),
+        };
+        menu.backup_status = Some((message, Instant::now()));
+        menu.backups_listed = None;
+    }
+    if !ctx.section(Text::Backup) {
+        return;
+    }
+    if menu
+        .backups_listed
+        .is_none_or(|listed| listed.elapsed() >= BACKUP_LIST_REFRESH)
+    {
+        menu.backups = backup::list();
+        menu.backups_listed = Some(Instant::now());
+    }
+
+    let loaded = ctx.view.cosmetics.is_some();
+    if ctx.wide_button(ctx.t(Text::BackupCreate), loaded) {
+        push_command(Command::BackupCosmetics);
+    }
+    if ctx.wide_button(ctx.t(Text::OpenBackupFolder), true) {
+        if let Err(error) = backup::open_dir() {
+            crate::log_warn!("failed to open the backup folder: {error}");
+            menu.backup_status =
+                Some((format!("{}: {error}", ctx.t(Text::Failed)), Instant::now()));
+        }
+    }
+
+    let restore = ctx.t(Text::Restore);
+    ctx.combo(
+        "###backup",
+        &mut menu.selected_backup,
+        &menu.backups,
+        restore,
+    );
+    ui.same_line();
+    {
+        let _disabled = ui.begin_disabled(!loaded || menu.backups.is_empty());
+        if ui.button(format!("{restore}###restore_backup")) {
+            if let Some(name) = menu.backups.get(menu.selected_backup) {
+                push_command(Command::RestoreCosmetics(name.clone()));
+            }
+        }
+    }
+    ctx.tooltip(Text::RestoreHint);
+
+    if let Some((text, since)) = &menu.backup_status {
+        if since.elapsed() < BACKUP_STATUS_DURATION {
+            ui.text_wrapped(text);
+        } else {
+            menu.backup_status = None;
+        }
     }
 }
 
@@ -898,8 +1029,8 @@ fn cosmetic_catalog(ctx: &mut TabContext<'_>, menu: &mut Menu) {
     }
     ui.checkbox(ctx.t(Text::OnlyLocked), &mut menu.cosmetic_only_locked);
     ui.checkbox(
-        ctx.t(Text::ShowUnfinished),
-        &mut menu.cosmetic_show_unfinished,
+        ctx.t(Text::HideUnfinished),
+        &mut menu.cosmetic_hide_unfinished,
     );
     ctx.tooltip(Text::UnfinishedHint);
 
@@ -907,9 +1038,13 @@ fn cosmetic_catalog(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         query: menu.cosmetic_search.trim().to_lowercase(),
         rarity: menu.cosmetic_rarity_filter,
         only_locked: menu.cosmetic_only_locked,
-        show_unfinished: menu.cosmetic_show_unfinished,
+        hide_unfinished: menu.cosmetic_hide_unfinished,
     };
     let unlocked = |index: usize| cosmetics.is_unlocked(index);
+    // Unlocked or vanished entries cannot be unlocked, so they leave the selection.
+    let len = cosmetics.catalog.len();
+    menu.selected_cosmetics
+        .retain(|&index| index < len && !unlocked(index));
     let visible: Vec<usize> = cosmetics
         .catalog
         .iter()
@@ -917,15 +1052,28 @@ fn cosmetic_catalog(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         .filter(|(index, info)| filter.matches(info, unlocked(*index)))
         .map(|(index, _)| index)
         .collect();
-    if menu
-        .selected_cosmetic
-        .is_some_and(|selected| !visible.contains(&selected))
-    {
-        menu.selected_cosmetic = None;
+
+    let (select_all, clear) = ctx.button_pair(
+        (
+            ctx.t(Text::SelectShown),
+            visible.iter().any(|&index| !unlocked(index)),
+        ),
+        (
+            ctx.t(Text::ClearSelection),
+            !menu.selected_cosmetics.is_empty(),
+        ),
+    );
+    if select_all {
+        menu.selected_cosmetics
+            .extend(visible.iter().copied().filter(|&index| !unlocked(index)));
+    }
+    if clear {
+        menu.selected_cosmetics.clear();
     }
 
     // The list fills the column, leaving one row for the unlock button.
     let footer = ui.frame_height_with_spacing();
+    let mut clicked = None;
     ui.child_window("##cosmetic_list")
         .size([0.0, -footer])
         .border(true)
@@ -938,8 +1086,8 @@ fn cosmetic_catalog(ctx: &mut TabContext<'_>, menu: &mut Menu) {
                 if !info.type_name.is_empty() {
                     label.push_str(&format!(" ({})", info.type_name));
                 }
-                if !info.finalized {
-                    label.push_str(&format!(" [{}]", ctx.t(Text::UnfinishedMark)));
+                if info.stage != CosmeticStage::Finalized {
+                    label.push_str(&format!(" [{}]", info.stage.label()));
                 }
                 let is_unlocked = unlocked(index);
                 if is_unlocked {
@@ -956,21 +1104,39 @@ fn cosmetic_catalog(ctx: &mut TabContext<'_>, menu: &mut Menu) {
                 let _color = ui.push_style_color(StyleColor::Text, color);
                 if ui
                     .selectable_config(format!("{label}###cosmetic{index}"))
-                    .selected(menu.selected_cosmetic == Some(index))
+                    .selected(menu.selected_cosmetics.contains(&index))
                     .build()
                 {
-                    menu.selected_cosmetic = Some(index);
+                    clicked = Some(index);
                 }
             }
         });
+    if let Some(index) = clicked {
+        // The real key state is read directly, so the selection does not depend on how hudhook tracks modifiers behind the blocked game input.
+        let modifiers = Modifiers {
+            ctrl: input::is_key_down(VK_CONTROL),
+            shift: input::is_key_down(VK_SHIFT),
+        };
+        select_click(
+            &mut menu.selected_cosmetics,
+            &mut menu.cosmetic_anchor,
+            &visible,
+            index,
+            modifiers,
+            |index| !unlocked(index),
+        );
+    }
 
-    let can_unlock = menu
-        .selected_cosmetic
-        .is_some_and(|selected| !unlocked(selected));
-    if ctx.wide_button(ctx.t(Text::UnlockSelected), can_unlock) {
-        if let Some(selected) = menu.selected_cosmetic {
-            push_command(Command::UnlockCosmetic(selected));
-        }
+    let count = menu.selected_cosmetics.len();
+    let label = format!(
+        "{} ({count})###unlock_selected",
+        ctx.t(Text::UnlockSelected)
+    );
+    if ctx.wide_button(&label, count > 0) {
+        push_command(Command::UnlockCosmetics(
+            menu.selected_cosmetics.iter().copied().collect(),
+        ));
+        menu.selected_cosmetics.clear();
     }
 }
 
@@ -1173,12 +1339,12 @@ fn settings_profiles(ctx: &mut TabContext<'_>, menu: &mut Menu) {
 mod tests {
     use super::*;
 
-    fn info(name: &str, type_name: &str, rarity: usize, finalized: bool) -> CosmeticInfo {
+    fn info(name: &str, type_name: &str, rarity: usize, stage: CosmeticStage) -> CosmeticInfo {
         CosmeticInfo {
             name: name.to_owned(),
             type_name: type_name.to_owned(),
             rarity,
-            finalized,
+            stage,
         }
     }
 
@@ -1188,15 +1354,20 @@ mod tests {
             query: String::new(),
             rarity: 0,
             only_locked: false,
-            show_unfinished: false,
+            hide_unfinished: false,
         };
-        let hat = info("Top Hat", "Hat", 2, true);
+        let hat = info("Top Hat", "Hat", 2, CosmeticStage::Finalized);
+        let draft = info("Draft", "Hat", 0, CosmeticStage::Wip);
         assert!(filter.matches(&hat, true));
-        assert!(!filter.matches(&info("Draft", "Hat", 0, false), false));
+        assert!(filter.matches(&draft, false));
+        filter.hide_unfinished = true;
+        assert!(!filter.matches(&draft, false));
+        assert!(filter.matches(&hat, false));
 
         filter.query = "hat".to_owned();
         assert!(filter.matches(&hat, false));
-        assert!(!filter.matches(&info("Glasses", "Eyewear", 2, true), false));
+        let glasses = info("Glasses", "Eyewear", 2, CosmeticStage::Finalized);
+        assert!(!filter.matches(&glasses, false));
 
         filter.rarity = 3;
         assert!(filter.matches(&hat, false));
@@ -1207,5 +1378,52 @@ mod tests {
         filter.only_locked = true;
         assert!(!filter.matches(&hat, true));
         assert!(filter.matches(&hat, false));
+    }
+
+    #[test]
+    fn list_selection_follows_ctrl_and_shift() {
+        // Rows in display order; row 30 cannot be selected.
+        let rows = [10, 20, 30, 40, 50];
+        let selectable = |row: usize| row != 30;
+        let plain = Modifiers::default();
+        let ctrl = Modifiers {
+            ctrl: true,
+            shift: false,
+        };
+        let shift = Modifiers {
+            ctrl: false,
+            shift: true,
+        };
+        let ctrl_shift = Modifiers {
+            ctrl: true,
+            shift: true,
+        };
+        let mut selection = BTreeSet::new();
+        let mut anchor = None;
+        let mut click = |row, modifiers| {
+            select_click(
+                &mut selection,
+                &mut anchor,
+                &rows,
+                row,
+                modifiers,
+                selectable,
+            );
+            selection.iter().copied().collect::<Vec<_>>()
+        };
+
+        assert_eq!(click(20, plain), [20]);
+        assert_eq!(click(40, plain), [40]);
+        assert_eq!(click(10, ctrl), [10, 40]);
+        assert_eq!(click(40, ctrl), [10]);
+        // The anchor is 40 now: Shift selects 40..10 and skips the unselectable row.
+        assert_eq!(click(10, shift), [10, 20, 40]);
+        // The anchor stays at 40 during Shift clicks.
+        assert_eq!(click(50, shift), [40, 50]);
+        assert_eq!(click(20, plain), [20]);
+        assert_eq!(click(50, ctrl_shift), [20, 40, 50]);
+        // A plain click on an unselectable row clears the selection but becomes the anchor.
+        assert_eq!(click(30, plain), Vec::<usize>::new());
+        assert_eq!(click(50, shift), [40, 50]);
     }
 }

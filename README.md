@@ -1,3 +1,4 @@
+| `cosmetic_backups/<save>_<date>_<time>.bkp` | backups of the game's cosmetics save file (`MetaSave.es3`) made from the Cosmetics tab |
 # RepoCheatMenu
 
 **English** | [Русский](README.ru.md)
@@ -90,7 +91,7 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
 - **Items**: full weapon battery (host), laser sight, spawn items (host)
 - **Level**: change the completed levels count (host), skip to the next level (host), map filter (host)
 - **Miscellaneous**: truck ESP, teleport to truck, set currency (host)
-- **Cosmetics**: catalog of every cosmetic with search and rarity filters, unlock the selected cosmetic, add or remove cosmetic tokens of any rarity, unlock or reset the collection, remove the cosmetic box limit, cosmetic boxes ESP, teleport the farthest box (host), spawn a cosmetic box (host)
+- **Cosmetics**: catalog of every cosmetic with search and rarity filters, unlock several cosmetics at once (selected with Ctrl / Shift), add or remove cosmetic tokens of any rarity, back up the cosmetics save file and restore a backup, open the backups folder, unlock or reset the collection, remove the cosmetic box limit, cosmetic boxes ESP, teleport the farthest box (host), spawn a cosmetic box (host)
 - **Settings**: language (English, Russian), menu hotkey, background dimming, ESP colors and text size per group, profiles
 
 Differences from the original:

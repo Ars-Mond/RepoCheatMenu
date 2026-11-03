@@ -6,6 +6,7 @@ mod esp;
 mod lang;
 mod tabs;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -70,11 +71,18 @@ pub(crate) struct Menu {
     /// `0` shows every rarity, otherwise rarity index + 1.
     cosmetic_rarity_filter: usize,
     cosmetic_only_locked: bool,
-    cosmetic_show_unfinished: bool,
-    /// Index in the cosmetics catalog.
-    selected_cosmetic: Option<usize>,
+    cosmetic_hide_unfinished: bool,
+    /// Catalog indices of locked cosmetics picked for unlocking; kept while the filters change.
+    selected_cosmetics: BTreeSet<usize>,
+    /// Catalog index of the last row clicked without Shift, where a Shift range starts.
+    cosmetic_anchor: Option<usize>,
     token_rarity: usize,
     token_count: i32,
+    /// Backup file names, newest first, with the time they were read from disk.
+    backups: Vec<String>,
+    backups_listed: Option<Instant>,
+    selected_backup: usize,
+    backup_status: Option<(String, Instant)>,
 }
 
 impl Menu {
@@ -97,10 +105,15 @@ impl Menu {
             cosmetic_search: String::new(),
             cosmetic_rarity_filter: 0,
             cosmetic_only_locked: false,
-            cosmetic_show_unfinished: false,
-            selected_cosmetic: None,
+            cosmetic_hide_unfinished: false,
+            selected_cosmetics: BTreeSet::new(),
+            cosmetic_anchor: None,
             token_rarity: 0,
             token_count: 1,
+            backups: Vec::new(),
+            backups_listed: None,
+            selected_backup: 0,
+            backup_status: None,
         };
         menu.refresh_profiles();
         menu

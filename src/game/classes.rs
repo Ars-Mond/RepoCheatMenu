@@ -487,9 +487,11 @@ mono_class! {
         field cosmetic_type_assets: ObjPtr = c"cosmeticTypeAssets";
         field cosmetic_unlocks: ObjPtr = c"cosmeticUnlocks";
         field cosmetic_tokens: ObjPtr = c"cosmeticTokens";
+        field save_path: ObjPtr = c"savePath";
         static instance: MetaManager = c"instance";
-        method cosmetic_unlock = (c"CosmeticUnlock", Params(1));
         method save = (c"Save", Params(0));
+        method load = (c"Load", Params(0));
+        method cosmetic_player_update_local = (c"CosmeticPlayerUpdateLocal", Params(2));
         method cosmetic_unlock_all = (c"CosmeticUnlockAll", Params(0));
         method reset = (c"Reset", Params(0));
     }
@@ -508,6 +510,9 @@ mono_class! {
 mono_class! {
     /// `CosmeticAsset.Status`: development stage of a cosmetic.
     pub(crate) struct CosmeticStatus in cosmetic_status = (ASM, c"", c"CosmeticAsset/Status") {
+        literal wip = c"WIP";
+        literal first_iteration = c"FirstIteration";
+        literal need_revision = c"NeedRevision";
         literal finalized = c"Finalized";
     }
 }

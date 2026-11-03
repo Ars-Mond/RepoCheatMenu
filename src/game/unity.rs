@@ -328,6 +328,7 @@ mono_class! {
     /// `UnityEngine.Application`.
     pub(crate) struct Application in application = (c"UnityEngine.CoreModule", c"UnityEngine", c"Application") {
         method get_version = (c"get_version", Params(0));
+        method get_persistent_data_path = (c"get_persistentDataPath", Params(0));
     }
 }
 
@@ -865,6 +866,21 @@ impl Application {
         }?;
         // SAFETY: the thunk returned null or a live string.
         Ok(unsafe { crate::mono::read_string(version) })
+    }
+
+    /// `Application.persistentDataPath`: the folder where the game keeps its save files.
+    pub(crate) fn persistent_data_path() -> CallResult<Option<String>> {
+        // SAFETY: attached thread; the getter is static `string ()`.
+        let path = unsafe {
+            call_thunk!(
+                Self::get_persistent_data_path(),
+                "Application.get_persistentDataPath",
+                fn() -> ObjPtr,
+                ()
+            )
+        }?;
+        // SAFETY: the thunk returned null or a live string.
+        Ok(unsafe { crate::mono::read_string(path) })
     }
 }
 impl Screen {

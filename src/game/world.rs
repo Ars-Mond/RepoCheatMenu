@@ -3,6 +3,7 @@
 //! Everything here runs on the Unity main thread from hooks. Shared state lives in small mutex-guarded statics that store object ids (pointer values) rather than pointers, and no lock is ever held across a call into managed code, because managed code may re-enter other hooks.
 
 use std::ffi::CStr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -18,16 +19,17 @@ use super::classes::{
     ValuableObject, read, read_static, write,
 };
 use super::state::{
-    self, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticsView, EspFrame, EspMarker, GameView,
-    HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts, ObjectId, PlayerInfo, ScreenRect,
-    UpgradeKind, UsableItem,
+    self, BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, CosmeticsView,
+    EspFrame, EspMarker, GameView, HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts,
+    ObjectId, PlayerInfo, ScreenRect, UpgradeKind, UsableItem,
 };
 use super::unity::{
-    self, Behaviour, Bounds, CallError, CallResult, Camera, Collider, Color, CommandBuffer,
-    Component, GameObject, LineRenderer, Material, MeshRenderer, Object, PhotonNetwork, Physics,
-    Quaternion, RaycastHit, RaycastHitClass, Renderer, Screen, Shader, SkinnedMeshRenderer,
-    Transform, Vector3, require,
+    self, Application, Behaviour, Bounds, CallError, CallResult, Camera, Collider, Color,
+    CommandBuffer, Component, GameObject, LineRenderer, Material, MeshRenderer, Object,
+    PhotonNetwork, Physics, Quaternion, RaycastHit, RaycastHitClass, Renderer, Screen, Shader,
+    SkinnedMeshRenderer, Transform, Vector3, require,
 };
+use crate::backup;
 use crate::mono::{self, MonoBool, ObjPtr};
 use crate::settings::{self, CheatSettings};
 
@@ -776,9 +778,19 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
                 )
             }
         }
-        Command::UnlockCosmetic(index) => unlock_cosmetic(index),
+        Command::UnlockCosmetics(ref indices) => unlock_cosmetics(indices),
         Command::AddCosmeticTokens { rarity, count } => add_cosmetic_tokens(rarity, count),
         Command::RemoveCosmeticToken => remove_cosmetic_token(),
+        Command::BackupCosmetics => {
+            state::publish_backup_result(backup_cosmetics().unwrap_or_else(BackupResult::Failed));
+            Ok(())
+        }
+        Command::RestoreCosmetics(ref name) => {
+            state::publish_backup_result(
+                restore_cosmetics(name).unwrap_or_else(BackupResult::Failed),
+            );
+            Ok(())
+        }
         Command::TeleportFarthestBox if host_in_game => teleport_farthest_box(),
         Command::SpawnCosmeticBox(rarity) if host_in_game => spawn_cosmetic_box(rarity),
         Command::SetCurrency(value) if host_in_game => {
@@ -1337,7 +1349,15 @@ fn cosmetic_catalog(meta: MetaManager, assets: &[CosmeticAsset]) -> Arc<[Cosmeti
                 )
             })
             .collect();
-    let finalized = CosmeticStatus::finalized();
+    let stages = [
+        (CosmeticStatus::wip(), CosmeticStage::Wip),
+        (
+            CosmeticStatus::first_iteration(),
+            CosmeticStage::FirstIteration,
+        ),
+        (CosmeticStatus::need_revision(), CosmeticStage::NeedRevision),
+        (CosmeticStatus::finalized(), CosmeticStage::Finalized),
+    ];
     let entries: Arc<[CosmeticInfo]> = assets
         .iter()
         .enumerate()
@@ -1347,7 +1367,7 @@ fn cosmetic_catalog(meta: MetaManager, assets: &[CosmeticAsset]) -> Arc<[Cosmeti
                     name: format!("#{index}"),
                     type_name: String::new(),
                     rarity: 0,
-                    finalized: false,
+                    stage: CosmeticStage::Unknown,
                 };
             };
             // SAFETY: `asset` is live; its name is null or a live string.
@@ -1371,10 +1391,14 @@ fn cosmetic_catalog(meta: MetaManager, assets: &[CosmeticAsset]) -> Arc<[Cosmeti
                     .map(|(_, name)| name.clone())
                     .unwrap_or_default(),
                 rarity: usize::try_from(rarity).unwrap_or(0),
-                finalized: status == finalized,
+                stage: stages
+                    .iter()
+                    .find(|(value, _)| *value == status)
+                    .map_or(CosmeticStage::Unknown, |(_, stage)| *stage),
             }
         })
         .collect();
+    log_catalog(&entries);
     *lock(&COSMETIC_CATALOG) = Some(CosmeticCatalog {
         meta: id,
         count: assets.len(),
@@ -1383,25 +1407,60 @@ fn cosmetic_catalog(meta: MetaManager, assets: &[CosmeticAsset]) -> Arc<[Cosmeti
     entries
 }
 
-/// Unlocks the cosmetic with this index in `MetaManager.cosmeticAssets`; the game saves the collection itself.
-fn unlock_cosmetic(index: usize) -> CallResult<()> {
+/// Logs how many cosmetics the catalog has per development stage, e.g. `cosmetics catalog: 120 total, Finalized 118, WIP 2`.
+fn log_catalog(entries: &[CosmeticInfo]) {
+    let stages: Vec<String> = CosmeticStage::ALL
+        .iter()
+        .filter_map(|&stage| {
+            let count = entries.iter().filter(|info| info.stage == stage).count();
+            (count > 0).then(|| format!("{} {count}", stage.label()))
+        })
+        .collect();
+    crate::log_info!(
+        "cosmetics catalog: {} total, {}",
+        entries.len(),
+        stages.join(", ")
+    );
+}
+
+/// Unlocks the cosmetics with these indices in `MetaManager.cosmeticAssets`, skipping missing and already unlocked ones.
+///
+/// Indices are added to `cosmeticUnlocks` directly and the collection is saved once, while `CosmeticUnlock` would save after every cosmetic.
+fn unlock_cosmetics(indices: &[usize]) -> CallResult<()> {
     let meta = meta_manager()?;
-    // SAFETY: `meta` is live; the list holds null or live assets.
-    let assets = unsafe { list::<CosmeticAsset>(read(meta.cosmetic_assets())) };
-    let asset = assets
-        .get(index)
-        .and_then(|asset| asset.non_null())
-        .ok_or(CallError::Null("CosmeticAsset"))?;
-    // SAFETY: main thread; `CosmeticUnlock` is `bool (MetaManager, CosmeticAsset)`.
-    unsafe {
-        call_thunk!(
-            MetaManager::cosmetic_unlock(),
-            "MetaManager.CosmeticUnlock",
-            fn(MetaManager, CosmeticAsset) -> MonoBool,
-            (meta, asset)
+    // SAFETY: `meta` is live.
+    let unlocks = require(
+        unsafe { read(meta.cosmetic_unlocks()) },
+        "MetaManager.cosmeticUnlocks",
+    )?;
+    // SAFETY: `meta` is live; the lists hold null or live assets, and ints. Both are copied before any managed call.
+    let (assets, mut unlocked) = unsafe {
+        (
+            list::<CosmeticAsset>(read(meta.cosmetic_assets())),
+            list::<i32>(unlocks),
         )
+    };
+    let add = collection_method(unlocks, c"Add", 1, "List<int>.Add")?;
+    let mut added = 0usize;
+    for &index in indices {
+        let Ok(mut value) = i32::try_from(index) else {
+            continue;
+        };
+        let exists = assets.get(index).is_some_and(|asset| !asset.0.is_null());
+        if !exists || unlocked.contains(&value) {
+            continue;
+        }
+        // SAFETY: main thread; `Add(int)` receives a pointer to its int argument.
+        unsafe { add.invoke(unlocks, &mut [(&raw mut value).cast()]) }
+            .map_err(|_| CallError::Exception("List<int>.Add"))?;
+        unlocked.push(value);
+        added += 1;
     }
-    .map(drop)
+    if added > 0 {
+        save_meta(meta)?;
+        crate::log_info!("unlocked {added} cosmetics");
+    }
+    Ok(())
 }
 
 /// Adds unspent tokens of `rarity` to `MetaManager.cosmeticTokens`.
@@ -1451,6 +1510,12 @@ fn remove_cosmetic_token() -> CallResult<()> {
 
 /// Saves the collection and redraws the HUD token row if it exists.
 fn save_cosmetic_tokens(meta: MetaManager) -> CallResult<()> {
+    save_meta(meta)?;
+    refresh_token_row()
+}
+
+/// Writes the in-memory collection to the save file.
+fn save_meta(meta: MetaManager) -> CallResult<()> {
     // SAFETY: main thread; `Save` is `void (MetaManager)`.
     unsafe {
         call_thunk!(
@@ -1459,7 +1524,11 @@ fn save_cosmetic_tokens(meta: MetaManager) -> CallResult<()> {
             fn(MetaManager) -> (),
             (meta)
         )
-    }?;
+    }
+}
+
+/// Redraws the HUD token row if it exists.
+fn refresh_token_row() -> CallResult<()> {
     // SAFETY: the static field address was resolved at startup.
     if let Some(row) = unsafe { read_static(CosmeticTokenUi::instance()) }.non_null() {
         // SAFETY: main thread; `Setup` is `void (CosmeticTokenUI)`.
@@ -1473,6 +1542,68 @@ fn save_cosmetic_tokens(meta: MetaManager) -> CallResult<()> {
         }?;
     }
     Ok(())
+}
+
+/// Path of the cosmetics save file: `<persistentDataPath>/<MetaManager.savePath>.es3`.
+fn cosmetics_save_path(meta: MetaManager) -> CallResult<PathBuf> {
+    let dir = Application::persistent_data_path()?
+        .ok_or(CallError::Null("Application.persistentDataPath"))?;
+    // SAFETY: `meta` is live; the field holds null or a live string.
+    let name = unsafe { mono::read_string(read(meta.save_path())) }
+        .ok_or(CallError::Null("MetaManager.savePath"))?;
+    Ok(PathBuf::from(dir).join(format!("{name}.es3")))
+}
+
+/// Copies the cosmetics save file into the backup folder, saving the collection first so the file is current.
+fn backup_cosmetics() -> Result<BackupResult, String> {
+    let meta = meta_manager().map_err(|e| e.to_string())?;
+    save_meta(meta).map_err(|e| e.to_string())?;
+    let save = cosmetics_save_path(meta).map_err(|e| e.to_string())?;
+    let name = backup::create(&save).map_err(|e| e.to_string())?;
+    crate::log_info!("cosmetics backup created: {name}");
+    Ok(BackupResult::Created(name))
+}
+
+/// Replaces the cosmetics save file with the backup `name` and reloads the collection from it.
+///
+/// The current state is saved and backed up first. The reload matters: otherwise the next save would overwrite the restored file with the collection still held in memory.
+fn restore_cosmetics(name: &str) -> Result<BackupResult, String> {
+    let meta = meta_manager().map_err(|e| e.to_string())?;
+    save_meta(meta).map_err(|e| e.to_string())?;
+    let save = cosmetics_save_path(meta).map_err(|e| e.to_string())?;
+    let previous = backup::restore(&save, name).map_err(|e| e.to_string())?;
+    // SAFETY: main thread; `Load` is `void (MetaManager)`.
+    unsafe {
+        call_thunk!(
+            MetaManager::load(),
+            "MetaManager.Load",
+            fn(MetaManager) -> (),
+            (meta)
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    crate::log_info!("cosmetics backup restored: {name}");
+
+    // The collection is already restored; failing to redraw the HUD or the player is only logged.
+    if let Err(error) = refresh_token_row() {
+        crate::log_warn!("after restoring cosmetics: {error}");
+    }
+    // SAFETY: main thread; `CosmeticPlayerUpdateLocal` is `bool (MetaManager, bool, bool)`. Both flags set re-dress the local player and sync the look to other players, as equipping does.
+    let updated = unsafe {
+        call_thunk!(
+            MetaManager::cosmetic_player_update_local(),
+            "MetaManager.CosmeticPlayerUpdateLocal",
+            fn(MetaManager, MonoBool, MonoBool) -> MonoBool,
+            (meta, 1, 1)
+        )
+    };
+    if let Err(error) = updated {
+        crate::log_warn!("after restoring cosmetics: {error}");
+    }
+    Ok(BackupResult::Restored {
+        name: name.to_owned(),
+        previous,
+    })
 }
 
 /// Camera values changed for the current frame, restored before presenting.

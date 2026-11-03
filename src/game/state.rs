@@ -113,8 +113,42 @@ pub(crate) struct CosmeticInfo {
     pub(crate) type_name: String,
     /// Rarity index, `0..COSMETIC_RARITIES`.
     pub(crate) rarity: usize,
-    /// Released cosmetic; others are still in development and may look broken.
-    pub(crate) finalized: bool,
+    pub(crate) stage: CosmeticStage,
+}
+
+/// Development stage of a cosmetic, from `CosmeticAsset.status`.
+///
+/// It is a label set by the developers: the released game neither hides non-final cosmetics nor keeps them out of the cosmetic machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CosmeticStage {
+    Wip,
+    FirstIteration,
+    NeedRevision,
+    Finalized,
+    /// A value this build does not know, e.g. a stage added by a game update.
+    Unknown,
+}
+
+impl CosmeticStage {
+    /// Every stage, in the order of the game enum.
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Wip,
+        Self::FirstIteration,
+        Self::NeedRevision,
+        Self::Finalized,
+        Self::Unknown,
+    ];
+
+    /// Name of the stage as the game's editor overlay writes it.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Wip => "WIP",
+            Self::FirstIteration => "First Iteration",
+            Self::NeedRevision => "Need Revision",
+            Self::Finalized => "Finalized",
+            Self::Unknown => "Unknown",
+        }
+    }
 }
 
 /// The cosmetics collection of the local profile.
@@ -319,8 +353,8 @@ pub(crate) enum Command {
     ToggleLevelBan(usize),
     TeleportToTruck,
     UnlockAllCosmetics,
-    /// Unlocks the cosmetic with this index in `MetaManager.cosmeticAssets`.
-    UnlockCosmetic(usize),
+    /// Unlocks the cosmetics with these indices in `MetaManager.cosmeticAssets`; already unlocked ones are skipped.
+    UnlockCosmetics(Vec<usize>),
     /// Adds unspent tokens of a rarity, spent at the cosmetic machine in the shop.
     AddCosmeticTokens {
         rarity: usize,
@@ -328,6 +362,10 @@ pub(crate) enum Command {
     },
     /// Removes the most recently added unspent token.
     RemoveCosmeticToken,
+    /// Copies the cosmetics save file into the backup folder.
+    BackupCosmetics,
+    /// Replaces the cosmetics save file with the named backup, backing up the current one first, and reloads the collection.
+    RestoreCosmetics(String),
     ResetCosmetics,
     TeleportFarthestBox,
     SpawnCosmeticBox(usize),
@@ -337,6 +375,34 @@ pub(crate) enum Command {
 static COMMANDS: Mutex<Vec<Command>> = Mutex::new(Vec::new());
 static VIEW: Mutex<Option<Arc<GameView>>> = Mutex::new(None);
 static ESP: Mutex<Option<Arc<EspFrame>>> = Mutex::new(None);
+static BACKUP_RESULT: Mutex<Option<BackupResult>> = Mutex::new(None);
+
+/// Outcome of a cosmetics backup command, shown by the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BackupResult {
+    /// A backup was created with this file name.
+    Created(String),
+    /// The named backup was restored; `previous` is the backup made from the replaced save, if there was one.
+    Restored {
+        name: String,
+        previous: Option<String>,
+    },
+    /// The operation failed with this message.
+    Failed(String),
+}
+
+/// Stores the outcome of a backup command, replacing an unread one.
+pub(crate) fn publish_backup_result(result: BackupResult) {
+    *BACKUP_RESULT.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+}
+
+/// Takes the latest unread backup outcome.
+pub(crate) fn take_backup_result() -> Option<BackupResult> {
+    BACKUP_RESULT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
 
 /// Queues a command for the main thread.
 pub(crate) fn push_command(command: Command) {
@@ -386,7 +452,7 @@ mod tests {
             name: name.to_owned(),
             type_name: String::new(),
             rarity: 0,
-            finalized: true,
+            stage: CosmeticStage::Finalized,
         }
     }
 

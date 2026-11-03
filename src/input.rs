@@ -7,17 +7,25 @@
 //! Cursor visibility (`ShowCursor`) is tracked per thread, so the menu is opened and closed on the window thread: the render thread only raises [`MENU_TOGGLE_REQUESTED`], and the message-pump hooks act on it.
 
 use std::ffi::{CStr, c_void};
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use hudhook::mh::MH_STATUS;
 use hudhook::windows::Win32::Foundation::{HMODULE, POINT, RECT};
-use hudhook::windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use hudhook::windows::Win32::System::Diagnostics::Debug::{
+    IMAGE_NT_HEADERS64, RtlCaptureStackBackTrace,
+};
+use hudhook::windows::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleHandleExW, GetModuleHandleW, GetProcAddress,
+};
+use hudhook::windows::Win32::System::SystemServices::IMAGE_DOS_HEADER;
 use hudhook::windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use hudhook::windows::Win32::UI::WindowsAndMessaging::{
     GetClipCursor, GetCursor, IDC_ARROW, LoadCursorW, MSG,
 };
-use hudhook::windows::core::{PCSTR, w};
+use hudhook::windows::core::{PCSTR, PCWSTR, w};
 
 use crate::hook::{Hook, HookError};
 use crate::settings::{MENU_TOGGLE_REQUESTED, MENU_VISIBLE};
@@ -44,6 +52,13 @@ static PEEK_MESSAGE_A: Hook = Hook::new("PeekMessageA");
 static PEEK_MESSAGE_W: Hook = Hook::new("PeekMessageW");
 static GET_MESSAGE_A: Hook = Hook::new("GetMessageA");
 static GET_MESSAGE_W: Hook = Hook::new("GetMessageW");
+
+/// Virtual-key codes of the modifiers ImGui tracks.
+const VK_SHIFT: i32 = 0x10;
+const VK_MENU: i32 = 0x12;
+const VK_APPS: i32 = 0x5D;
+const VK_LSHIFT: i32 = 0xA0;
+const VK_RMENU: i32 = 0xA5;
 
 /// Whether keyboard state queries from the game should report "nothing pressed".
 static BLOCK_GAME_INPUT: AtomicBool = AtomicBool::new(false);
@@ -91,6 +106,8 @@ pub(crate) fn install() -> Result<(), HookError> {
         name: "user32.dll",
         status: MH_STATUS::MH_ERROR_MODULE_NOT_FOUND,
     })?;
+
+    OWN_IMAGE.get_or_init(own_image);
 
     // SAFETY: LoadCursorW with a system cursor id has no preconditions.
     if let Ok(arrow) = unsafe { LoadCursorW(None, IDC_ARROW) } {
@@ -366,11 +383,57 @@ unsafe extern "system" fn hooked_get_async_key_state(vk: i32) -> i16 {
 }
 
 unsafe extern "system" fn hooked_get_key_state(vk: i32) -> i16 {
-    if BLOCK_GAME_INPUT.load(Ordering::Acquire) {
+    // `hudhook` reads Ctrl/Shift/Alt through GetKeyState to feed ImGui shortcuts (Ctrl+A/C/V, Shift selection), so its calls keep the real modifier state while the game still sees nothing pressed.
+    if BLOCK_GAME_INPUT.load(Ordering::Acquire) && !(is_modifier(vk) && called_from_own_image()) {
         return 0;
     }
     // SAFETY: the detour runs only after installation; the signature matches GetKeyState.
     unsafe { GET_KEY_STATE.original::<KeyStateFn>()(vk) }
+}
+
+/// Whether `vk` is a modifier key ImGui tracks: Shift, Ctrl, Alt (generic or left/right) or the menu key.
+fn is_modifier(vk: i32) -> bool {
+    matches!(vk, VK_SHIFT..=VK_MENU | VK_LSHIFT..=VK_RMENU | VK_APPS)
+}
+
+/// Address range of this DLL's image, set by [`install`]; `None` if it could not be determined.
+static OWN_IMAGE: OnceLock<Option<Range<usize>>> = OnceLock::new();
+
+/// Finds the address range of the image that contains this function.
+fn own_image() -> Option<Range<usize>> {
+    let mut module = HMODULE::default();
+    // SAFETY: FROM_ADDRESS treats the name argument as an address inside the module; UNCHANGED_REFCOUNT leaves the module's reference count alone.
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            PCWSTR(own_image as *const () as *const u16),
+            &mut module,
+        )
+    }
+    .ok()?;
+    let base = module.0 as usize;
+    // SAFETY: a loaded module starts with valid DOS and NT headers, and this DLL is a 64-bit image.
+    let size = unsafe {
+        let dos = &*(base as *const IMAGE_DOS_HEADER);
+        let nt = &*((base + usize::try_from(dos.e_lfanew).ok()?) as *const IMAGE_NT_HEADERS64);
+        nt.OptionalHeader.SizeOfImage
+    };
+    Some(base..base + usize::try_from(size).ok()?)
+}
+
+/// Whether the code that called the current key state detour belongs to this DLL (`hudhook` or the menu).
+///
+/// MinHook enters a detour with a jump, so the detour's return address points into the caller of the hooked export.
+/// Frame 0 of the capture lies in this function and frame 1 in the detour, so skipping two frames leaves the detour's return address. Both functions must stay real frames, hence `inline(never)` here.
+#[inline(never)]
+fn called_from_own_image() -> bool {
+    let Some(Some(image)) = OWN_IMAGE.get() else {
+        return false;
+    };
+    let mut frames = [std::ptr::null_mut(); 1];
+    // SAFETY: the buffer is valid for one frame; the function only walks the current thread's stack.
+    let captured = unsafe { RtlCaptureStackBackTrace(2, &mut frames, None) };
+    captured == 1 && image.contains(&(frames[0] as usize))
 }
 
 unsafe extern "system" fn hooked_get_keyboard_state(keys: *mut u8) -> i32 {
