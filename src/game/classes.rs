@@ -333,8 +333,15 @@ mono_class! {
 mono_class! {
     /// `MenuManager`.
     pub(crate) struct MenuManager in menu_manager = (ASM, c"", c"MenuManager") {
-        field current_menu_page: ObjPtr = c"currentMenuPage";
+        field current_menu_state: i32 = c"currentMenuState";
         static instance: MenuManager = c"instance";
+    }
+}
+
+mono_class! {
+    /// `MenuManager/MenuState`.
+    pub(crate) struct MenuState in menu_state = (ASM, c"", c"MenuManager/MenuState") {
+        literal closed = c"Closed";
     }
 }
 
@@ -522,6 +529,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         LevelGenerator::resolve(),
         EnemySlowMouth::resolve(),
         MenuManager::resolve(),
+        MenuState::resolve(),
         PhysGrabObjectImpactDetector::resolve(),
         ItemBattery::resolve(),
         ValuableObject::resolve(),

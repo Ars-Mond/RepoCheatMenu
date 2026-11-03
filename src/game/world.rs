@@ -10,10 +10,11 @@ use super::classes::{
     CosmeticWorldObject, CosmeticWorldObjectSetup, Enemy, EnemyDirector, EnemyParent,
     EnemyRigidbody, EnemySetup, EnemySlowMouth, EnemyState, ExtractionPoint, ExtractionState,
     GameDirector, GameState, Item, ItemGun, ItemHealthPack, ItemToggle, ItemUpgrade, Level,
-    LevelGenerator, LevelValuables, MenuManager, MetaManager, PhysGrabObjectImpactDetector,
-    PlayerAvatar, PlayerHealth, PlayerHealthGrab, PlayerTumble, PlayerVoiceChat, PrefabRef,
-    PunManager, RoundDirector, RunManager, SemiFunc, SpectateCamera, StatsManager,
-    TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read, read_static, write,
+    LevelGenerator, LevelValuables, MenuManager, MenuState, MetaManager,
+    PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth, PlayerHealthGrab, PlayerTumble,
+    PlayerVoiceChat, PrefabRef, PunManager, RoundDirector, RunManager, SemiFunc, SpectateCamera,
+    StatsManager, TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read, read_static,
+    write,
 };
 use super::state::{
     self, COSMETIC_RARITIES, Command, EspFrame, EspMarker, GameView, HealthPackKind, LevelInfo,
@@ -132,12 +133,15 @@ fn is_in_game() -> bool {
     }
 }
 
+/// ESP is hidden while a game menu (pause, settings, chat pop-ups) is open.
+///
+/// `MenuManager.currentMenuPage` keeps a reference to the last page even after Unity destroys it, so the manager's own state machine (`currentMenuState`) is used instead: the game switches it to `Closed` once no live page remains.
 fn should_draw_esp() -> bool {
     // SAFETY: the static field address was resolved at startup; the field is read from a non-null manager.
     in_game()
         && unsafe { read_static(MenuManager::instance()) }
             .non_null()
-            .is_some_and(|menu| unsafe { read(menu.current_menu_page()) }.is_null())
+            .is_some_and(|menu| unsafe { read(menu.current_menu_state()) } == MenuState::closed())
 }
 
 /// Items found in the level during the current and the previous Update loop.
@@ -533,13 +537,65 @@ pub(crate) fn on_post_late_update() {
     if let Err(error) = apply_camera(&cheat) {
         report("camera", error);
     }
-    match collect_esp(&cheat) {
-        Ok(frame) => state::publish_esp(frame),
-        Err(error) => {
-            state::publish_esp(EspFrame::default());
-            report("ESP", error);
-        }
+    let frame = collect_esp(&cheat).unwrap_or_else(|error| {
+        report("ESP", error);
+        EspFrame::default()
+    });
+    trace_status(Status {
+        in_game: in_game(),
+        host,
+        esp_enabled: esp_enabled(&cheat),
+        esp_allowed: should_draw_esp(),
+        markers: !frame.markers.is_empty(),
+    });
+    state::publish_esp(frame);
+}
+
+/// Flags of the main tick that matter for diagnostics.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Status {
+    in_game: bool,
+    host: bool,
+    esp_enabled: bool,
+    esp_allowed: bool,
+    markers: bool,
+}
+
+impl Status {
+    fn bits(self) -> u8 {
+        u8::from(self.in_game)
+            | u8::from(self.host) << 1
+            | u8::from(self.esp_enabled) << 2
+            | u8::from(self.esp_allowed) << 3
+            | u8::from(self.markers) << 4
     }
+}
+
+/// Logs the main tick status whenever it changes, so the log shows whether the player loop runs and why ESP may be empty.
+fn trace_status(status: Status) {
+    /// Bit 7 marks that a status was logged at least once.
+    const SEEN: u8 = 0x80;
+    static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let bits = status.bits() | SEEN;
+    if LAST.swap(bits, Ordering::Relaxed) != bits {
+        crate::log_info!(
+            "status: in_game={}, host={}, esp_enabled={}, esp_allowed={}, esp_markers={}",
+            status.in_game,
+            status.host,
+            status.esp_enabled,
+            status.esp_allowed,
+            status.markers
+        );
+    }
+}
+
+fn esp_enabled(cheat: &CheatSettings) -> bool {
+    cheat.enemies.esp
+        || cheat.players.esp
+        || cheat.valuables.esp
+        || cheat.extraction.esp
+        || cheat.truck.esp
+        || cheat.cosmetics.boxes_esp
 }
 
 fn execute(command: &Command, host: bool) -> CallResult<()> {
@@ -1331,13 +1387,7 @@ impl Projector {
 }
 
 fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
-    let any = cheat.enemies.esp
-        || cheat.players.esp
-        || cheat.valuables.esp
-        || cheat.extraction.esp
-        || cheat.truck.esp
-        || cheat.cosmetics.boxes_esp;
-    if !any || !should_draw_esp() {
+    if !esp_enabled(cheat) || !should_draw_esp() {
         return Ok(EspFrame::default());
     }
     // SAFETY: the static field address was resolved at startup; the camera is read from a non-null director.
@@ -1391,11 +1441,22 @@ fn collect_enemies(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> Ca
         let Some(enemy) = enemy.non_null().filter(|_| spawned) else {
             continue;
         };
-        if let Some(marker) = enemy_marker(projector, parent, enemy)? {
-            out.push(marker);
-        }
+        keep_marker("ESP enemy", enemy_marker(projector, parent, enemy), out);
     }
     Ok(())
+}
+
+/// Adds a marker, or reports the failure of a single object without dropping the rest of the frame.
+fn keep_marker(
+    context: &str,
+    marker: CallResult<Option<(f32, EspMarker)>>,
+    out: &mut Vec<(f32, EspMarker)>,
+) {
+    match marker {
+        Ok(Some(marker)) => out.push(marker),
+        Ok(None) => {}
+        Err(error) => report(context, error),
+    }
 }
 
 fn enemy_marker(
@@ -1477,41 +1538,53 @@ fn collect_valuables(
         let Some(valuable) = valuable.non_null() else {
             continue;
         };
-        if !Behaviour::is_enabled(valuable.0)? {
-            continue;
-        }
-        let distance = projector
-            .camera_pos
-            .distance(Component::transform_of(valuable.0)?.position()?);
-        if !(2.0..=max_distance).contains(&distance) {
-            continue;
-        }
-        // SAFETY: `valuable` is live; the grab object field holds null or a live object.
-        let Some(grab) = (unsafe { read(valuable.phys_grab_object()) }).non_null() else {
-            continue;
-        };
-        // SAFETY: `grab` is live.
-        let Some(pos) = projector.point(unsafe { read(grab.mid_point()) })? else {
-            continue;
-        };
-        let raw_name = Object::name_of(valuable.0)?.unwrap_or_default();
-        let name = raw_name.strip_suffix("(Clone)").unwrap_or(&raw_name);
-        let name = name
-            .strip_prefix("Valuable ")
-            .unwrap_or(name)
-            .trim()
-            .to_owned();
-        out.push((
-            distance,
-            EspMarker::Valuable {
-                pos,
-                name,
-                // SAFETY: `valuable` is live.
-                value: unsafe { read(valuable.dollar_value_current()) },
-            },
-        ));
+        keep_marker(
+            "ESP valuable",
+            valuable_marker(projector, valuable, max_distance),
+            out,
+        );
     }
     Ok(())
+}
+
+fn valuable_marker(
+    projector: &Projector,
+    valuable: ValuableObject,
+    max_distance: f32,
+) -> CallResult<Option<(f32, EspMarker)>> {
+    if !Behaviour::is_enabled(valuable.0)? {
+        return Ok(None);
+    }
+    let distance = projector
+        .camera_pos
+        .distance(Component::transform_of(valuable.0)?.position()?);
+    if !(2.0..=max_distance).contains(&distance) {
+        return Ok(None);
+    }
+    // SAFETY: `valuable` is live; the grab object field holds null or a live object.
+    let Some(grab) = (unsafe { read(valuable.phys_grab_object()) }).non_null() else {
+        return Ok(None);
+    };
+    // SAFETY: `grab` is live.
+    let Some(pos) = projector.point(unsafe { read(grab.mid_point()) })? else {
+        return Ok(None);
+    };
+    let raw_name = Object::name_of(valuable.0)?.unwrap_or_default();
+    let name = raw_name.strip_suffix("(Clone)").unwrap_or(&raw_name);
+    let name = name
+        .strip_prefix("Valuable ")
+        .unwrap_or(name)
+        .trim()
+        .to_owned();
+    Ok(Some((
+        distance,
+        EspMarker::Valuable {
+            pos,
+            name,
+            // SAFETY: `valuable` is live.
+            value: unsafe { read(valuable.dollar_value_current()) },
+        },
+    )))
 }
 
 fn collect_extraction_points(
@@ -1529,28 +1602,32 @@ fn collect_extraction_points(
         if object.0.is_null() {
             continue;
         }
-        let Some(point) =
-            ExtractionPoint(object.component(ExtractionPoint::type_object())?).non_null()
-        else {
-            continue;
-        };
-        let world = object.transform()?.position()?;
-        let distance = projector.camera_pos.distance(world);
-        if distance < 1.0 {
-            continue;
-        }
-        let Some(pos) = projector.point(world)? else {
-            continue;
-        };
-        out.push((
-            distance,
-            EspMarker::Extraction {
-                pos,
-                active: point == current,
-                // SAFETY: `point` is a live component.
-                completed: unsafe { read(point.current_state()) } == ExtractionState::complete(),
-            },
-        ));
+        let marker = (|| {
+            let Some(point) =
+                ExtractionPoint(object.component(ExtractionPoint::type_object())?).non_null()
+            else {
+                return Ok(None);
+            };
+            let world = object.transform()?.position()?;
+            let distance = projector.camera_pos.distance(world);
+            if distance < 1.0 {
+                return Ok(None);
+            }
+            let Some(pos) = projector.point(world)? else {
+                return Ok(None);
+            };
+            Ok(Some((
+                distance,
+                EspMarker::Extraction {
+                    pos,
+                    active: point == current,
+                    // SAFETY: `point` is a live component.
+                    completed: unsafe { read(point.current_state()) }
+                        == ExtractionState::complete(),
+                },
+            )))
+        })();
+        keep_marker("ESP extraction point", marker, out);
     }
     Ok(())
 }
@@ -1583,22 +1660,25 @@ fn collect_cosmetic_boxes(
         let Some(item) = item.non_null() else {
             continue;
         };
-        let world = Component::transform_of(item.0)?.position()?;
-        let distance = projector.camera_pos.distance(world);
-        if distance < 1.0 {
-            continue;
-        }
-        if let Some(pos) = projector.point(world)? {
-            out.push((
-                distance,
-                EspMarker::CosmeticBox {
-                    pos,
-                    // SAFETY: `item` is live.
-                    rarity: unsafe { read(item.rarity()) },
+        let marker = (|| {
+            let world = Component::transform_of(item.0)?.position()?;
+            let distance = projector.camera_pos.distance(world);
+            if distance < 1.0 {
+                return Ok(None);
+            }
+            Ok(projector.point(world)?.map(|pos| {
+                (
                     distance,
-                },
-            ));
-        }
+                    EspMarker::CosmeticBox {
+                        pos,
+                        // SAFETY: `item` is live.
+                        rarity: unsafe { read(item.rarity()) },
+                        distance,
+                    },
+                )
+            }))
+        })();
+        keep_marker("ESP cosmetic box", marker, out);
     }
     Ok(())
 }
@@ -1612,9 +1692,7 @@ fn collect_players(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> Ca
         if flag(unsafe { read(player.is_local()) }) {
             continue;
         }
-        if let Some(marker) = player_marker(projector, player)? {
-            out.push(marker);
-        }
+        keep_marker("ESP player", player_marker(projector, player), out);
     }
     Ok(())
 }

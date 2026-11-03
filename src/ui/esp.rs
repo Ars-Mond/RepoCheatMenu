@@ -1,5 +1,7 @@
 //! Draws ESP markers on the ImGui background draw list.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use hudhook::imgui::{DrawListMut, ImColor32, Ui};
 
 use crate::game::state::{EspFrame, EspMarker, ScreenRect};
@@ -32,6 +34,7 @@ pub(super) fn draw(ui: &Ui, frame: &EspFrame, colors: &EspColors) {
     }
     let display = ui.io().display_size;
     let scale = [display[0] / frame.screen[0], display[1] / frame.screen[1]];
+    log_first_frame(frame, display);
     let painter = Painter {
         ui,
         list: ui.get_background_draw_list(),
@@ -184,6 +187,21 @@ impl Painter<'_> {
                 .add_text([x + dx, y + dy], ImColor32::from(BLACK), text);
         }
         self.list.add_text([x, y], ImColor32::from(color), text);
+    }
+}
+
+/// Logs the first frame that has markers, to confirm that ESP data reaches the render thread.
+fn log_first_frame(frame: &EspFrame, display: [f32; 2]) {
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        crate::log_info!(
+            "drawing {} ESP markers: game screen {}x{}, display {}x{}",
+            frame.markers.len(),
+            frame.screen[0],
+            frame.screen[1],
+            display[0],
+            display[1]
+        );
     }
 }
 
