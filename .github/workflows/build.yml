@@ -73,11 +73,17 @@ jobs:
       - name: Build release
         run: cargo build --locked --release
 
+      - name: Build release-min
+        run: cargo build --locked --profile release-min
+
       - name: Package
         run: |
           mkdir -p dist
           cp target/x86_64-pc-windows-msvc/release/version.dll dist/version.dll
-          (cd dist && sha256sum version.dll > version.dll.sha256)
+          cp target/x86_64-pc-windows-msvc/release-min/version.dll dist/version.min.dll
+          cd dist
+          sha256sum version.dll > version.dll.sha256
+          sha256sum version.min.dll > version.min.dll.sha256
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -107,6 +113,20 @@ jobs:
           name: ${{ github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
+          body: |
+            ## Downloads
+
+            | File | Description |
+            |---|---|
+            | `version.dll` | Standard build. |
+            | `version.min.dll` | The same mod built with size optimizations (`release-min` profile): a smaller file, with no functional differences. |
+
+            > [!IMPORTANT]
+            > `version.min.dll` must be renamed to `version.dll` (remove `.min`) before it is placed in the game folder, otherwise the game will not load it.
+
+            Use only one of the two files. Each has a matching `.sha256` checksum.
           files: |
             dist/version.dll
             dist/version.dll.sha256
+            dist/version.min.dll
+            dist/version.min.dll.sha256

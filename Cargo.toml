@@ -23,5 +23,11 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+# Size-optimized build: `cargo build --profile release-min`, output in `target/<triple>/release-min/`.
+[profile.release-min]
+inherits = "release"
+opt-level = "z"
+debug = false
+
 [profile.dev]
 panic = "abort"

@@ -14,6 +14,14 @@ cargo build --release
 
 The output is `target/x86_64-pc-windows-msvc/release/version.dll`. The C runtime is linked statically (`.cargo/config.toml`), so the VC++ Redistributable is not required.
 
+A size-optimized build (`opt-level = "z"`) is available as a separate profile:
+
+```bash
+cargo build --profile release-min
+```
+
+Its output is `target/x86_64-pc-windows-msvc/release-min/version.dll`.
+
 ## Releases
 
 The `Build and release` workflow (`.github/workflows/build.yml`) runs only on version tags, so ordinary commits do not spend GitHub Actions minutes. It can also be started manually from the Actions tab to build the DLL without publishing a release. To publish a release:
@@ -26,7 +34,7 @@ The `Build and release` workflow (`.github/workflows/build.yml`) runs only on ve
    git push origin v0.2.0
    ```
 
-The release is published only if the tag has the form `vMAJOR.MINOR.PATCH`, points to a commit on `master` and matches the `Cargo.toml` version. It contains `version.dll` and its SHA-256 checksum.
+The release is published only if the tag has the form `vMAJOR.MINOR.PATCH`, points to a commit on `master` and matches the `Cargo.toml` version. It contains `version.dll`, the size-optimized `version.min.dll` (rename it to `version.dll` before use) and a SHA-256 checksum for each.
 
 ## Installation
 

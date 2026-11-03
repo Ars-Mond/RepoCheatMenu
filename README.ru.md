@@ -14,6 +14,14 @@ cargo build --release
 
 Результат: `target/x86_64-pc-windows-msvc/release/version.dll`. CRT слинкован статически (`.cargo/config.toml`), поэтому VC++ Redistributable не нужен.
 
+Сборка, оптимизированная по размеру (`opt-level = "z"`), вынесена в отдельный профиль:
+
+```bash
+cargo build --profile release-min
+```
+
+Результат: `target/x86_64-pc-windows-msvc/release-min/version.dll`.
+
 ## Релизы
 
 Workflow `Build and release` (`.github/workflows/build.yml`) запускается только по тегу версии, поэтому обычные коммиты не тратят минуты GitHub Actions. Его также можно запустить вручную во вкладке Actions: тогда DLL собирается без публикации релиза. Чтобы выпустить релиз:
@@ -26,7 +34,7 @@ Workflow `Build and release` (`.github/workflows/build.yml`) запускает�
    git push origin v0.2.0
    ```
 
-Релиз публикуется, только если тег имеет вид `vMAJOR.MINOR.PATCH`, указывает на коммит из `master` и совпадает с версией в `Cargo.toml`. В релиз попадают `version.dll` и файл с её SHA-256.
+Релиз публикуется, только если тег имеет вид `vMAJOR.MINOR.PATCH`, указывает на коммит из `master` и совпадает с версией в `Cargo.toml`. В релиз попадают `version.dll`, оптимизированная по размеру `version.min.dll` (перед использованием её нужно переименовать в `version.dll`) и файл SHA-256 для каждой.
 
 ## Установка
 
