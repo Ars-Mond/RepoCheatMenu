@@ -146,6 +146,8 @@ texts! {
     General => ("GENERAL", "ОБЩЕЕ"),
     LevelsCompleted => ("Number of levels completed", "Количество пройденных уровней"),
     NextLevel => ("Go to next level", "Перейти на следующий уровень"),
+    RevealMap => ("Reveal map", "Раскрыть карту"),
+    RevealMapHint => ("Removes the cover from unexplored rooms on your map. Only you see it; entering a room still gives scouting points", "Убирает заливку неисследованных комнат на вашей карте. Видите только вы; вход в комнату по-прежнему даёт очки разведки"),
     MapFilter => ("MAP FILTER", "ФИЛЬТР КАРТ"),
     MapFilterHint => ("Select maps that will not be chosen. Available if you are host", "Выберите карты, которые не будут выпадать. Доступно, если вы хост"),
 

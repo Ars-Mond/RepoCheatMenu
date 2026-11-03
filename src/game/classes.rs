@@ -534,6 +534,21 @@ mono_class! {
     }
 }
 
+mono_class! {
+    /// `Map`: the in-game map shown by the map tool.
+    pub(crate) struct Map in map = (ASM, c"", c"Map") {
+        field map_modules: ObjPtr = c"MapModules";
+        static instance: Map = c"Instance";
+    }
+}
+
+mono_class! {
+    /// `MapModule`: the cover over one level module on the map, removed once the module is explored.
+    pub(crate) struct MapModule in map_module = (ASM, c"", c"MapModule") {
+        method hide = (c"Hide", Params(0));
+    }
+}
+
 /// Resolves every binding declared in this module.
 ///
 /// Must run on a thread attached to the runtime, because static field lookup may execute class constructors.
@@ -593,6 +608,8 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         TruckSafetySpawnPoint::resolve(),
         PlayerDeathHead::resolve(),
         MetaManager::resolve(),
+        Map::resolve(),
+        MapModule::resolve(),
         CosmeticAsset::resolve(),
         CosmeticStatus::resolve(),
         CosmeticTypeAsset::resolve(),

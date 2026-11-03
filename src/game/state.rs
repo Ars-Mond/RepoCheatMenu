@@ -359,6 +359,8 @@ pub(crate) enum Command {
     NextLevel,
     ToggleLevelBan(usize),
     TeleportToTruck,
+    /// Removes the cover of unexplored rooms from the local map.
+    RevealMap,
     UnlockAllCosmetics,
     /// Unlocks the cosmetics with these indices in `MetaManager.cosmeticAssets`; already unlocked ones are skipped.
     UnlockCosmetics(Vec<usize>),

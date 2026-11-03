@@ -691,6 +691,10 @@ pub(super) fn level(ctx: &mut TabContext<'_>) {
             if ctx.wide_button(ctx.t(Text::NextLevel), ctx.host_in_game()) {
                 push_command(Command::NextLevel);
             }
+            if ctx.wide_button(ctx.t(Text::RevealMap), ctx.view.in_game) {
+                push_command(Command::RevealMap);
+            }
+            ctx.tooltip(Text::RevealMapHint);
         },
         |ctx, ()| {
             let ui = ctx.ui;

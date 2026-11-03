@@ -12,11 +12,11 @@ use super::classes::{
     CosmeticAsset, CosmeticStatus, CosmeticTokenUi, CosmeticTypeAsset, CosmeticWorldObject,
     CosmeticWorldObjectSetup, Enemy, EnemyDirector, EnemyParent, EnemyRigidbody, EnemySetup,
     EnemySlowMouth, EnemyState, ExtractionPoint, ExtractionState, GameDirector, GameState, Item,
-    ItemGun, ItemHealthPack, ItemToggle, ItemUpgrade, Level, LevelGenerator, LevelValuables,
-    MenuManager, MenuState, MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth,
-    PlayerHealthGrab, PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager, RoundDirector,
-    RunManager, SemiFunc, SpectateCamera, StatsManager, TruckSafetySpawnPoint, ValuableDirector,
-    ValuableObject, read, read_static, write,
+    ItemGun, ItemHealthPack, ItemToggle, ItemUpgrade, Level, LevelGenerator, LevelValuables, Map,
+    MapModule, MenuManager, MenuState, MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar,
+    PlayerHealth, PlayerHealthGrab, PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager,
+    RoundDirector, RunManager, SemiFunc, SpectateCamera, StatsManager, TruckSafetySpawnPoint,
+    ValuableDirector, ValuableObject, read, read_static, write,
 };
 use super::state::{
     self, BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, CosmeticsView,
@@ -745,6 +745,7 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
             Ok(())
         }
         Command::TeleportToTruck => teleport_to_truck(),
+        Command::RevealMap if in_game() => reveal_map(),
         Command::UnlockAllCosmetics => {
             // SAFETY: the static field address was resolved at startup.
             let meta = MetaManager(require(
@@ -1064,6 +1065,33 @@ fn activate_next_extraction() -> CallResult<()> {
 fn alive_local_avatar() -> Option<PlayerAvatar> {
     // SAFETY: the avatar is live.
     local_avatar().filter(|avatar| !flag(unsafe { read(avatar.dead_set()) }))
+}
+
+/// Removes the covers of unexplored modules from the local map, as walking into each module would.
+///
+/// Only the map graphic changes: `RoomVolume.Explored` stays unset, so entering a module still counts as scouting.
+/// Covers hidden earlier are destroyed but stay in the list; `Hide` returns early for them because their `animating` flag is already set.
+fn reveal_map() -> CallResult<()> {
+    // SAFETY: the static field address was resolved at startup.
+    let Some(map) = (unsafe { read_static(Map::instance()) }).non_null() else {
+        return Ok(());
+    };
+    // SAFETY: `map` is live; the list holds null or MapModule components.
+    for module in unsafe { list::<MapModule>(read(map.map_modules())) } {
+        let Some(module) = module.non_null() else {
+            continue;
+        };
+        // SAFETY: main thread; `Hide` is `void (MapModule)`.
+        unsafe {
+            call_thunk!(
+                MapModule::hide(),
+                "MapModule.Hide",
+                fn(MapModule) -> (),
+                (module)
+            )
+        }?;
+    }
+    Ok(())
 }
 
 fn teleport_to_truck() -> CallResult<()> {
