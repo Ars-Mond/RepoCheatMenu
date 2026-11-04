@@ -1,12 +1,18 @@
 //! Interface strings in every supported language.
 //!
-//! Each language lives in its own file ([`en`], [`ru`]) as a [`Translation`] constant compiled into the DLL, so nothing is read from disk.
+//! Each language lives in its own file named by its ISO 639-1 code ([`en`], [`ru`], [`la`], [`sr`], [`fi`], [`de`], [`pt`]) as a [`Translation`] constant compiled into the DLL, so nothing is read from disk.
 //! A missing or misspelled string in a language file is a compile error, because every [`Translation`] field must be set.
 //!
 //! To add a language: add a variant to [`Language`], copy `en.rs` to a new file with the translated strings, declare the module below and map the variant in [`translation`].
+//! The embedded font has Latin, Latin-1 and Cyrillic glyphs only, so other characters render as `?`.
 
+mod de;
 mod en;
+mod fi;
+mod la;
+mod pt;
 mod ru;
+mod sr;
 
 use crate::settings::Language;
 
@@ -45,6 +51,11 @@ fn translation(lang: Language) -> &'static Translation {
     match lang {
         Language::English => &en::TEXTS,
         Language::Russian => &ru::TEXTS,
+        Language::Latin => &la::TEXTS,
+        Language::Serbian => &sr::TEXTS,
+        Language::Finnish => &fi::TEXTS,
+        Language::German => &de::TEXTS,
+        Language::Portuguese => &pt::TEXTS,
     }
 }
 
@@ -264,5 +275,24 @@ mod tests {
             Text::Godmode.get(Language::English),
             Text::Godmode.get(Language::Russian)
         );
+    }
+
+    /// Characters the embedded font is built with: `FontGlyphRanges::cyrillic`, which also covers Latin and Latin-1.
+    fn in_font(c: char) -> bool {
+        matches!(c, '\u{20}'..='\u{FF}' | '\u{400}'..='\u{52F}' | '\u{2DE0}'..='\u{2DFF}' | '\u{A640}'..='\u{A69F}')
+    }
+
+    #[test]
+    fn every_string_renders_with_the_embedded_font() {
+        for lang in Language::ALL {
+            assert!(lang.native_name().chars().all(in_font), "{lang:?} name");
+            for &text in Text::ALL {
+                let value = text.get(lang);
+                assert!(
+                    value.chars().all(in_font),
+                    "{text:?} in {lang:?} has a character outside the font: {value:?}"
+                );
+            }
+        }
     }
 }

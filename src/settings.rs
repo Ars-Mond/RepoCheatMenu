@@ -9,24 +9,43 @@ use std::sync::{PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
 
-/// Interface language, stored in TOML as `"english"` or `"russian"`.
+/// Interface language, stored in TOML by its lowercase English name, e.g. `"english"` or `"german"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Language {
     #[default]
     English,
     Russian,
+    Latin,
+    /// Serbian in Cyrillic script: the Latin script needs glyphs the embedded font does not include.
+    Serbian,
+    Finnish,
+    German,
+    Portuguese,
 }
 
 impl Language {
     /// All languages in the order shown in the UI.
-    pub(crate) const ALL: [Language; 2] = [Language::English, Language::Russian];
+    pub(crate) const ALL: [Language; 7] = [
+        Language::English,
+        Language::Russian,
+        Language::Latin,
+        Language::Serbian,
+        Language::Finnish,
+        Language::German,
+        Language::Portuguese,
+    ];
 
     /// Native name of the language.
     pub(crate) fn native_name(self) -> &'static str {
         match self {
             Language::English => "English",
             Language::Russian => "Русский",
+            Language::Latin => "Latina",
+            Language::Serbian => "Српски",
+            Language::Finnish => "Suomi",
+            Language::German => "Deutsch",
+            Language::Portuguese => "Português",
         }
     }
 }
