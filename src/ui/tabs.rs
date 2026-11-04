@@ -16,7 +16,7 @@ use crate::game::state::{
     take_backup_result,
 };
 use crate::settings::{
-    self, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes,
+    self, BoxSpawn, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes,
     GRAB_STRENGTH_RANGE, Language,
 };
 use crate::{backup, config, input};
@@ -188,6 +188,14 @@ fn default_or(ctx: &TabContext<'_>, is_default: bool, value: impl FnOnce() -> St
         ctx.t(Text::Default).to_owned()
     } else {
         value()
+    }
+}
+
+fn box_spawn_label(mode: BoxSpawn) -> Text {
+    match mode {
+        BoxSpawn::Normal => Text::BoxSpawnNormal,
+        BoxSpawn::AtLeastOne => Text::BoxSpawnAtLeastOne,
+        BoxSpawn::AllRarities => Text::BoxSpawnAllRarities,
     }
 }
 
@@ -1070,6 +1078,23 @@ fn cosmetic_boxes(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         &mut cosmetics.remove_limit,
     );
     ctx.tooltip(Text::EnableBeforeLevel);
+    {
+        let _disabled = ui.begin_disabled(ctx.view.is_client);
+        let names: Vec<&str> = BoxSpawn::ALL
+            .iter()
+            .map(|mode| ctx.t(box_spawn_label(*mode)))
+            .collect();
+        let mut index = BoxSpawn::ALL
+            .iter()
+            .position(|mode| *mode == cosmetics.box_spawn)
+            .unwrap_or(0);
+        if ui.combo_simple_string(ctx.t(Text::BoxSpawn), &mut index, &names) {
+            if let Some(&mode) = BoxSpawn::ALL.get(index) {
+                cosmetics.box_spawn = mode;
+            }
+        }
+    }
+    ctx.tooltip(Text::BoxSpawnHint);
     ui.checkbox(ctx.t(Text::CosmeticBoxesEsp), &mut cosmetics.boxes_esp);
     ctx.tooltip(Text::DisplayThroughWalls);
     ctx.cheat.cosmetics = cosmetics;

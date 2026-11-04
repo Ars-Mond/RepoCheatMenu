@@ -105,6 +105,28 @@ impl EspMode {
     }
 }
 
+/// How cosmetic boxes spawn when a level is generated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BoxSpawn {
+    /// The game's own chance.
+    #[default]
+    Normal,
+    /// The first spawn roll of every level succeeds, so each level has at least one box; the rarity is still random.
+    AtLeastOne,
+    /// One box of every rarity in every level, instead of the random rolls.
+    AllRarities,
+}
+
+impl BoxSpawn {
+    /// All modes in the order shown in the UI.
+    pub(crate) const ALL: [BoxSpawn; 3] = [
+        BoxSpawn::Normal,
+        BoxSpawn::AtLeastOne,
+        BoxSpawn::AllRarities,
+    ];
+}
+
 /// Declares a profile table: a `Copy` struct with `#[serde(default)]`, a `DEFAULT` constant and a matching `Default` impl.
 macro_rules! settings_table {
     (
@@ -297,6 +319,8 @@ settings_table! {
         boxes_esp: bool = false,
         /// Removes the per-level limit of cosmetic boxes; must be enabled before entering a level.
         remove_limit: bool = false,
+        /// How cosmetic boxes spawn in a level; applied when the level is generated, host only.
+        box_spawn: BoxSpawn = BoxSpawn::Normal,
     }
 }
 
@@ -366,6 +390,7 @@ impl CheatSettings {
         self.valuables.unbreakable = false;
         self.grab.high_strength = false;
         self.items.inf_battery = false;
+        self.cosmetics.box_spawn = BoxSpawn::Normal;
         self
     }
 }
@@ -601,10 +626,12 @@ mod tests {
         settings.grab.high_strength = true;
         settings.items.inf_battery = true;
         settings.enemies.no_aggro = true;
+        settings.cosmetics.box_spawn = BoxSpawn::AllRarities;
         settings.health.godmode = true;
         let settings = settings.without_host_only();
         assert!(!settings.grab.high_strength && !settings.items.inf_battery);
         assert!(!settings.enemies.no_aggro);
+        assert_eq!(settings.cosmetics.box_spawn, BoxSpawn::Normal);
         assert!(settings.health.godmode);
     }
 }

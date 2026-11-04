@@ -136,6 +136,15 @@ mono_class! {
         method photon_view_id_player_avatar_local = (c"PhotonViewIDPlayerAvatarLocal", Params(0));
         method layer_mask_get_vision_obstruct = (c"LayerMaskGetVisionObstruct", Params(0));
         method player_get_name = (c"PlayerGetName", Params(1));
+        method run_is_level = (c"RunIsLevel", Params(0));
+    }
+}
+
+mono_class! {
+    /// `ValuableDirector.CosmeticWorldObjectDebug`: how the director spawns cosmetic boxes.
+    pub(crate) struct CosmeticBoxDebug in cosmetic_box_debug = (ASM, c"", c"ValuableDirector/CosmeticWorldObjectDebug") {
+        literal normal = c"Normal";
+        literal all = c"All";
     }
 }
 
@@ -193,6 +202,7 @@ mono_class! {
         field previous_run_level: Level = c"previousRunLevel";
         field levels_completed: i32 = c"levelsCompleted";
         field level_is_shop: MonoBool = c"levelIsShop";
+        field cosmetic_world_object_bad_luck_count: i32 = c"cosmeticWorldObjectBadLuckCount";
         static instance: RunManager = c"instance";
         method change_level = (c"ChangeLevel", ANY);
         method set_run_level = (c"SetRunLevel", Params(0));
@@ -390,6 +400,7 @@ mono_class! {
         field valuable_list: ObjPtr = c"valuableList";
         field cosmetic_world_object_setups: ObjPtr = c"cosmeticWorldObjectSetups";
         field cosmetic_world_objects_level_loops_max: i32 = c"cosmeticWorldObjectsLevelLoopsMax";
+        field cosmetic_world_object_debug: i32 = c"cosmeticWorldObjectDebug";
         static instance: ValuableDirector = c"instance";
         method cosmetic_loops_clamped_get = (c"CosmeticWorldObjectLevelLoopsClampedGet", Params(0));
     }
@@ -624,6 +635,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         Map::resolve(),
         MapModule::resolve(),
         DebugCommandHandler::resolve(),
+        CosmeticBoxDebug::resolve(),
         CosmeticAsset::resolve(),
         CosmeticStatus::resolve(),
         CosmeticTypeAsset::resolve(),
@@ -684,6 +696,11 @@ impl SemiFunc {
     /// `SemiFunc.IsMasterClientOrSingleplayer()`.
     pub(crate) fn is_host() -> CallResult<bool> {
         Self::flag(Self::is_master_client_or_singleplayer())
+    }
+
+    /// `SemiFunc.RunIsLevel()`: a regular level, not the lobby, the shop or a menu.
+    pub(crate) fn is_level() -> CallResult<bool> {
+        Self::flag(Self::run_is_level())
     }
 
     /// `SemiFunc.IsMultiplayer()`.

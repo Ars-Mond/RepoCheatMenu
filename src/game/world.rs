@@ -9,15 +9,15 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::binding::call_thunk;
 use super::classes::{
-    CosmeticAsset, CosmeticStatus, CosmeticTokenUi, CosmeticTypeAsset, CosmeticWorldObject,
-    CosmeticWorldObjectSetup, DebugCommandHandler, Enemy, EnemyDirector, EnemyParent,
-    EnemyRigidbody, EnemySetup, EnemySlowMouth, EnemyState, ExtractionPoint, ExtractionState,
-    GameDirector, GameState, Item, ItemGun, ItemHealthPack, ItemToggle, ItemUpgrade, Level,
-    LevelGenerator, LevelValuables, Map, MapModule, MenuManager, MenuState, MetaManager,
-    PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth, PlayerHealthGrab, PlayerTumble,
-    PlayerVoiceChat, PrefabRef, PunManager, RoundDirector, RunManager, SemiFunc, SpectateCamera,
-    StatsManager, TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read, read_static,
-    write,
+    CosmeticAsset, CosmeticBoxDebug, CosmeticStatus, CosmeticTokenUi, CosmeticTypeAsset,
+    CosmeticWorldObject, CosmeticWorldObjectSetup, DebugCommandHandler, Enemy, EnemyDirector,
+    EnemyParent, EnemyRigidbody, EnemySetup, EnemySlowMouth, EnemyState, ExtractionPoint,
+    ExtractionState, GameDirector, GameState, Item, ItemGun, ItemHealthPack, ItemToggle,
+    ItemUpgrade, Level, LevelGenerator, LevelValuables, Map, MapModule, MenuManager, MenuState,
+    MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth, PlayerHealthGrab,
+    PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager, RoundDirector, RunManager, SemiFunc,
+    SpectateCamera, StatsManager, TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read,
+    read_static, write,
 };
 use super::state::{
     self, BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, CosmeticsView,
@@ -32,7 +32,7 @@ use super::unity::{
 };
 use crate::backup;
 use crate::mono::{self, MonoBool, ObjPtr};
-use crate::settings::{self, CheatSettings};
+use crate::settings::{self, BoxSpawn, CheatSettings};
 
 /// Whether the local client is neither host nor single-player; updated every frame.
 static IS_CLIENT: AtomicBool = AtomicBool::new(false);
@@ -540,6 +540,9 @@ pub(crate) fn on_post_late_update() {
     }
     state::publish_view(build_view());
 
+    if let Err(error) = apply_box_spawn(cheat.cosmetics.box_spawn) {
+        report("cosmetic box spawn", error);
+    }
     if let Err(error) = guard_freecam() {
         report("freecam", error);
     }
@@ -1071,6 +1074,50 @@ fn activate_next_extraction() -> CallResult<()> {
 fn alive_local_avatar() -> Option<PlayerAvatar> {
     // SAFETY: the avatar is live.
     local_avatar().filter(|avatar| !flag(unsafe { read(avatar.dead_set()) }))
+}
+
+/// Bad luck count that makes the box spawn roll certain: each point adds 25 to a chance rolled against 100.
+const CERTAIN_BOX_BAD_LUCK: i32 = 4;
+
+/// Whether [`apply_box_spawn`] switched the current director to spawning every rarity, so only then is it switched back.
+static ALL_RARITIES_SET: AtomicBool = AtomicBool::new(false);
+
+/// Applies the cosmetic box spawn mode; host only, since only the host generates the level.
+///
+/// The game reads both values once, while it generates a level, so the mode must be chosen before entering the level.
+/// - "at least one": the run's bad luck counter, which normally grows by one for every level without a box, is kept at [`CERTAIN_BOX_BAD_LUCK`], so the first roll always succeeds; the game resets it after a box spawns, and later rolls of the same level use the normal chance.
+/// - "all rarities": the director's debug mode spawns one box of each rarity instead of rolling. It is set only in regular levels, because that mode skips the game's own check for the lobby and the shop.
+fn apply_box_spawn(mode: BoxSpawn) -> CallResult<()> {
+    if mode == BoxSpawn::AtLeastOne {
+        // SAFETY: the static field address was resolved at startup.
+        if let Some(run) = unsafe { read_static(RunManager::instance()) }.non_null() {
+            // SAFETY: `run` is live.
+            unsafe {
+                let counter = run.cosmetic_world_object_bad_luck_count();
+                if read(counter) < CERTAIN_BOX_BAD_LUCK {
+                    write(counter, CERTAIN_BOX_BAD_LUCK);
+                }
+            }
+        }
+    }
+
+    // SAFETY: the static field address was resolved at startup.
+    let Some(director) = (unsafe { read_static(ValuableDirector::instance()) }).non_null() else {
+        ALL_RARITIES_SET.store(false, Ordering::Relaxed);
+        return Ok(());
+    };
+    let all = mode == BoxSpawn::AllRarities && SemiFunc::is_level()?;
+    let value = if all {
+        ALL_RARITIES_SET.store(true, Ordering::Relaxed);
+        CosmeticBoxDebug::all()
+    } else if ALL_RARITIES_SET.swap(false, Ordering::Relaxed) {
+        CosmeticBoxDebug::normal()
+    } else {
+        return Ok(());
+    };
+    // SAFETY: `director` is live; the field is an enum stored as `int`.
+    unsafe { write(director.cosmetic_world_object_debug(), value) };
+    Ok(())
 }
 
 /// Level the freecam was switched on in, as an object id; `0` while it is off.
