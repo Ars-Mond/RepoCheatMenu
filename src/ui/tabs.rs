@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use hudhook::imgui::{ItemHoveredFlags, StyleColor, TreeNodeFlags, Ui};
 
 use super::lang::Text;
-use super::{HotkeyTarget, Menu, key_name, save_app_settings};
+use super::{HotkeyTarget, Menu, hotkey_name, save_app_settings};
 use crate::game::state::{
     BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, GameView,
     HealthPackKind, MAX_TOKENS_PER_ADD, ObjectId, UpgradeKind, UsableItem, push_command,
@@ -659,20 +659,20 @@ pub(super) fn valuables(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     );
 }
 
-/// "Items": guns and item spawning.
+/// "Items": guns, cosmetic boxes and item spawning.
 pub(super) fn items(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
         menu,
-        |ctx, _| {
+        |ctx, menu| {
             let ui = ctx.ui;
-            if !ctx.section(Text::Guns) {
-                return;
+            if ctx.section(Text::Guns) {
+                let mut items = ctx.cheat.items;
+                ctx.host_checkbox(Text::MaxBatteryGun, &mut items.inf_battery);
+                ui.checkbox(ctx.t(Text::LaserCrosshair), &mut items.laser);
+                ctx.cheat.items = items;
             }
-            let mut items = ctx.cheat.items;
-            ctx.host_checkbox(Text::MaxBatteryGun, &mut items.inf_battery);
-            ui.checkbox(ctx.t(Text::LaserCrosshair), &mut items.laser);
-            ctx.cheat.items = items;
+            cosmetic_boxes(ctx, menu);
         },
         |ctx, menu| {
             let ui = ctx.ui;
@@ -786,7 +786,7 @@ fn toggle_hotkey(ctx: &TabContext<'_>, menu: &mut Menu, target: HotkeyTarget, hi
     } else if key == 0 {
         ctx.t(Text::NoHotkey).to_owned()
     } else {
-        key_name(key)
+        hotkey_name(key)
     };
     if ui.small_button(format!("{label}###hotkey_{target:?}")) {
         menu.capturing = Some(target);
@@ -937,7 +937,7 @@ fn select_click(
     *anchor = Some(clicked);
 }
 
-/// "Cosmetics": skins, tokens and cosmetic boxes.
+/// "Cosmetics": skins, tokens, backups of the collection.
 pub(super) fn cosmetics(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
@@ -945,7 +945,7 @@ pub(super) fn cosmetics(menu: &mut Menu, ctx: &mut TabContext<'_>) {
         |ctx, menu| {
             cosmetic_tokens(ctx, menu);
             cosmetic_backups(ctx, menu);
-            cosmetic_boxes(ctx, menu);
+            cosmetic_collection(ctx);
         },
         cosmetic_catalog,
     );
@@ -1056,9 +1056,8 @@ fn cosmetic_backups(ctx: &mut TabContext<'_>, menu: &mut Menu) {
     }
 }
 
-/// Collection reset, cosmetic box options and spawning.
-fn cosmetic_boxes(ctx: &mut TabContext<'_>, menu: &mut Menu) {
-    let ui = ctx.ui;
+/// Unlocking or resetting the whole collection.
+fn cosmetic_collection(ctx: &mut TabContext<'_>) {
     if !ctx.section(Text::Cosmetics) {
         return;
     }
@@ -1072,12 +1071,20 @@ fn cosmetic_boxes(ctx: &mut TabContext<'_>, menu: &mut Menu) {
     if reset {
         push_command(Command::ResetCosmetics);
     }
+}
+
+/// Cosmetic boxes in the level: spawn attempts and mode, ESP, teleporting and spawning a box.
+fn cosmetic_boxes(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    if !ctx.section(Text::CosmeticBoxes) {
+        return;
+    }
     let mut cosmetics = ctx.cheat.cosmetics;
     ui.checkbox(
         ctx.t(Text::RemoveCosmeticLimit),
         &mut cosmetics.remove_limit,
     );
-    ctx.tooltip(Text::EnableBeforeLevel);
+    ctx.tooltip(Text::RemoveCosmeticLimitHint);
     {
         let _disabled = ui.begin_disabled(ctx.view.is_client);
         let names: Vec<&str> = BoxSpawn::ALL
@@ -1287,7 +1294,7 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         let hotkey = if menu.capturing == Some(HotkeyTarget::Menu) {
             ctx.t(Text::PressAnyKey).to_owned()
         } else {
-            key_name(app.menu_key)
+            hotkey_name(app.menu_key)
         };
         let width = ui.calc_item_width();
         if ui.button_with_size(format!("{hotkey}###hotkey"), [width, 0.0]) {

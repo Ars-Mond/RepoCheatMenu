@@ -63,9 +63,9 @@ enum HotkeyTarget {
     Freecam,
 }
 
-/// Whether `key` went down since the previous poll; `was_down` keeps the state between polls. Key `0` means no hotkey.
-fn fresh_press(key: i32, was_down: &mut bool) -> bool {
-    let down = key != 0 && input::is_key_down(key);
+/// Whether `hotkey` went down since the previous poll; `was_down` keeps the state between polls. Hotkey `0` means none.
+fn fresh_press(hotkey: i32, was_down: &mut bool) -> bool {
+    let down = hotkey != 0 && input::is_hotkey_down(hotkey);
     let fresh = down && !*was_down;
     *was_down = down;
     fresh
@@ -176,7 +176,7 @@ impl Menu {
     fn poll_hotkey(&mut self) {
         let app = settings::app();
         let capturing = self.capturing.is_some();
-        let down = input::is_key_down(app.menu_key);
+        let down = input::is_hotkey_down(app.menu_key);
         let mut toggle = down && !self.hotkey_was_down && !capturing;
         self.hotkey_was_down = down;
 
@@ -186,7 +186,7 @@ impl Menu {
             && !self.escape_was_down
             && !capturing
             && app.close_on_escape
-            && app.menu_key != VK_ESCAPE
+            && settings::hotkey_key(app.menu_key) != VK_ESCAPE
             && MENU_VISIBLE.load(Ordering::Acquire)
         {
             toggle = true;
@@ -221,9 +221,10 @@ impl Menu {
         }
     }
 
-    /// While capturing, assigns the first pressed keyboard key to the captured hotkey. Escape cancels.
+    /// While capturing, assigns the first pressed keyboard key, together with the Ctrl, Shift and Alt keys held at that moment, to the captured hotkey. Escape cancels.
     ///
-    /// Hotkeys never share a key: a toggle hotkey cannot take the menu key, and assigning a key clears any other toggle hotkey that had it.
+    /// Modifier keys alone are not taken, so they can be pressed first to build a combination.
+    /// Hotkeys never share a combination: a toggle hotkey cannot take the menu's, and assigning one clears any other toggle hotkey that had it.
     fn poll_hotkey_capture(&mut self) {
         let Some(target) = self.capturing else {
             return;
@@ -235,9 +236,12 @@ impl Menu {
             return;
         }
         let mut app = settings::app();
+        let modifiers = input::held_modifiers();
         let pressed = (VK_FIRST_KEYBOARD..=0xFE)
-            .filter(|&vk| target == HotkeyTarget::Menu || vk != app.menu_key)
-            .find(|&vk| input::is_key_down(vk));
+            .filter(|&vk| !input::is_modifier_key(vk))
+            .map(|vk| vk | modifiers)
+            .filter(|&hotkey| target == HotkeyTarget::Menu || hotkey != app.menu_key)
+            .find(|&hotkey| input::is_key_down(settings::hotkey_key(hotkey)));
         let Some(vk) = pressed else {
             return;
         };
@@ -394,6 +398,28 @@ impl ImguiRenderLoop for Menu {
     }
 }
 
+/// Returns a human-readable name of a hotkey, e.g. `~`, `F5` or `Ctrl+Shift+F`.
+fn hotkey_name(hotkey: i32) -> String {
+    format!(
+        "{}{}",
+        modifier_prefix(hotkey),
+        key_name(settings::hotkey_key(hotkey))
+    )
+}
+
+/// Returns the modifiers of a hotkey as a `Ctrl+Shift+Alt+` style prefix, in that fixed order.
+fn modifier_prefix(hotkey: i32) -> String {
+    [
+        (settings::HOTKEY_CTRL, "Ctrl+"),
+        (settings::HOTKEY_SHIFT, "Shift+"),
+        (settings::HOTKEY_ALT, "Alt+"),
+    ]
+    .into_iter()
+    .filter(|&(flag, _)| hotkey & flag != 0)
+    .map(|(_, name)| name)
+    .collect()
+}
+
 /// Returns a human-readable name of a virtual key, e.g. `~` or `F5`.
 fn key_name(vk: i32) -> String {
     let fallback = || format!("VK 0x{vk:02X}");
@@ -422,3 +448,16 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Menu>();
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modifier_prefix_lists_flags_in_order() {
+        assert_eq!(modifier_prefix(0x46), "");
+        let all = 0x46 | settings::HOTKEY_ALT | settings::HOTKEY_SHIFT | settings::HOTKEY_CTRL;
+        assert_eq!(modifier_prefix(all), "Ctrl+Shift+Alt+");
+        assert_eq!(modifier_prefix(0x46 | settings::HOTKEY_ALT), "Alt+");
+    }
+}

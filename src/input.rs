@@ -28,7 +28,7 @@ use hudhook::windows::Win32::UI::WindowsAndMessaging::{
 use hudhook::windows::core::{PCSTR, PCWSTR, w};
 
 use crate::hook::{Hook, HookError};
-use crate::settings::{MENU_TOGGLE_REQUESTED, MENU_VISIBLE};
+use crate::settings::{self, MENU_TOGGLE_REQUESTED, MENU_VISIBLE};
 
 type SetCursorFn = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
 type GetCursorPosFn = unsafe extern "system" fn(*mut POINT) -> i32;
@@ -55,6 +55,7 @@ static GET_MESSAGE_W: Hook = Hook::new("GetMessageW");
 
 /// Virtual-key codes of the modifiers ImGui tracks.
 const VK_SHIFT: i32 = 0x10;
+const VK_CONTROL: i32 = 0x11;
 const VK_MENU: i32 = 0x12;
 const VK_APPS: i32 = 0x5D;
 const VK_LSHIFT: i32 = 0xA0;
@@ -224,6 +225,34 @@ pub(crate) fn is_key_down(vk: i32) -> bool {
     };
     // The most significant bit reports "currently down".
     state < 0
+}
+
+/// Returns `true` while a hotkey is held: its key is down and exactly its modifiers are held.
+///
+/// Modifiers must match exactly, so `Ctrl+F` does not also fire a plain `F` hotkey and vice versa.
+pub(crate) fn is_hotkey_down(hotkey: i32) -> bool {
+    let required = |flag: i32| hotkey & flag != 0;
+    is_key_down(settings::hotkey_key(hotkey))
+        && is_key_down(VK_CONTROL) == required(settings::HOTKEY_CTRL)
+        && is_key_down(VK_SHIFT) == required(settings::HOTKEY_SHIFT)
+        && is_key_down(VK_MENU) == required(settings::HOTKEY_ALT)
+}
+
+/// Returns the modifier flags of the Ctrl, Shift and Alt keys held right now.
+pub(crate) fn held_modifiers() -> i32 {
+    [
+        (VK_CONTROL, settings::HOTKEY_CTRL),
+        (VK_SHIFT, settings::HOTKEY_SHIFT),
+        (VK_MENU, settings::HOTKEY_ALT),
+    ]
+    .into_iter()
+    .filter(|&(vk, _)| is_key_down(vk))
+    .fold(0, |flags, (_, flag)| flags | flag)
+}
+
+/// Whether `vk` is a modifier key (Shift, Ctrl, Alt or Windows, generic or left/right), which cannot be a hotkey on its own.
+pub(crate) fn is_modifier_key(vk: i32) -> bool {
+    matches!(vk, VK_SHIFT..=VK_MENU | VK_LSHIFT..=VK_RMENU | 0x5B | 0x5C)
 }
 
 /// Applies a pending open/close request. Must run on the window thread.

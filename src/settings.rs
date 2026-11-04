@@ -398,6 +398,30 @@ impl CheatSettings {
 /// `VK_OEM_3`, the `~` key on US layouts.
 pub(crate) const DEFAULT_MENU_KEY: i32 = 0xC0;
 
+/// Hotkey flag: Ctrl must be held. A hotkey is one integer: the virtual-key code in the low byte, plus these flags.
+///
+/// The encoding keeps plain key codes valid, so settings written before modifiers existed still load.
+pub(crate) const HOTKEY_CTRL: i32 = 0x100;
+/// Hotkey flag: Shift must be held.
+pub(crate) const HOTKEY_SHIFT: i32 = 0x200;
+/// Hotkey flag: Alt must be held.
+pub(crate) const HOTKEY_ALT: i32 = 0x400;
+/// Bits of a hotkey that hold the virtual-key code.
+const HOTKEY_KEY_MASK: i32 = 0xFF;
+
+/// Returns the virtual-key code of a hotkey, without modifier flags.
+#[must_use]
+pub(crate) fn hotkey_key(hotkey: i32) -> i32 {
+    hotkey & HOTKEY_KEY_MASK
+}
+
+/// Whether `hotkey` is a key code in 1..=254 with only known modifier flags.
+#[must_use]
+pub(crate) fn is_valid_hotkey(hotkey: i32) -> bool {
+    let known = HOTKEY_KEY_MASK | HOTKEY_CTRL | HOTKEY_SHIFT | HOTKEY_ALT;
+    (1..=0xFE).contains(&hotkey_key(hotkey)) && hotkey & !known == 0
+}
+
 settings_table! {
     /// RGBA colors of ESP markers.
     EspColors {
@@ -465,16 +489,16 @@ impl EspTextSizes {
 settings_table! {
     /// Preferences that are not part of profiles: stored in the global settings file.
     AppSettings {
-        /// Virtual-key code that opens and closes the menu, 1..=254.
+        /// Hotkey that opens and closes the menu: a key code with optional [`HOTKEY_CTRL`]-style flags.
         menu_key: i32 = DEFAULT_MENU_KEY,
         language: Language = Language::English,
         /// Darkens the screen behind the open menu.
         darken_background: bool = false,
         /// Escape closes the open menu; it never opens it.
         close_on_escape: bool = true,
-        /// Virtual-key code that toggles "freeze extraction", 1..=254; `0` means no hotkey. Never equal to `menu_key`.
+        /// Hotkey that toggles "freeze extraction"; `0` means none. Never equal to `menu_key`.
         freeze_extraction_key: i32 = 0,
-        /// Virtual-key code that toggles the free camera, 1..=254; `0` means no hotkey. Never equal to `menu_key` or `freeze_extraction_key`.
+        /// Hotkey that toggles the free camera; `0` means none. Never equal to `menu_key` or `freeze_extraction_key`.
         freecam_key: i32 = 0,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
@@ -487,12 +511,12 @@ impl AppSettings {
     /// An out-of-range toggle hotkey, or one that repeats an earlier hotkey, is removed.
     #[must_use]
     pub(crate) fn validated(mut self) -> Self {
-        if !(1..=0xFE).contains(&self.menu_key) {
+        if !is_valid_hotkey(self.menu_key) {
             self.menu_key = DEFAULT_MENU_KEY;
         }
         let mut taken = vec![self.menu_key];
         for key in [&mut self.freeze_extraction_key, &mut self.freecam_key] {
-            if !(1..=0xFE).contains(key) || taken.contains(key) {
+            if !is_valid_hotkey(*key) || taken.contains(key) {
                 *key = 0;
             } else {
                 taken.push(*key);
@@ -556,7 +580,8 @@ mod tests {
     #[test]
     fn validated_fixes_key_and_colors() {
         let mut app = AppSettings::DEFAULT;
-        app.menu_key = 999;
+        // An unknown flag bit makes the hotkey invalid.
+        app.menu_key = 0x10C0;
         app.language = Language::Russian;
         app.esp_colors.truck = [2.0, -1.0, 0.5, 1.0];
         let app = app.validated();
@@ -597,6 +622,25 @@ mod tests {
         app.freecam_key = 0x46;
         let app = app.validated();
         assert_eq!((app.freeze_extraction_key, app.freecam_key), (0x46, 0));
+    }
+
+    #[test]
+    fn hotkeys_carry_modifier_flags() {
+        let combo = 0x46 | HOTKEY_CTRL | HOTKEY_SHIFT;
+        assert!(is_valid_hotkey(combo) && is_valid_hotkey(0x46 | HOTKEY_ALT));
+        assert_eq!(hotkey_key(combo), 0x46);
+        assert!(
+            !is_valid_hotkey(HOTKEY_CTRL),
+            "a modifier alone is not a hotkey"
+        );
+        assert!(!is_valid_hotkey(0x46 | 0x800), "unknown flag");
+
+        // The same key with different modifiers is a different hotkey.
+        let mut app = AppSettings::DEFAULT;
+        app.freeze_extraction_key = 0x46;
+        app.freecam_key = 0x46 | HOTKEY_CTRL;
+        let app = app.validated();
+        assert_eq!(app.freecam_key, 0x46 | HOTKEY_CTRL);
     }
 
     #[test]

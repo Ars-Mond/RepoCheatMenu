@@ -376,7 +376,8 @@ mod tests {
 
     #[test]
     fn app_settings_parse_and_validate() {
-        let app = parse_app("menu_key = 999\nlanguage = \"russian\"\n").expect("valid TOML");
+        // 4288 = 0x10C0: a valid key code with an unknown modifier flag.
+        let app = parse_app("menu_key = 4288\nlanguage = \"russian\"\n").expect("valid TOML");
         assert_eq!(app.menu_key, DEFAULT_MENU_KEY);
         assert_eq!(app.language, Language::Russian);
         assert!(parse_app("language = \"klingon\"\n").is_err());
