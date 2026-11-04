@@ -237,6 +237,7 @@ texts! {
     PressAnyKey => press_any_key,
     NoHotkey => no_hotkey,
     FreezeHotkeyHint => freeze_hotkey_hint,
+    FreecamHotkeyHint => freecam_hotkey_hint,
     ClearHotkey => clear_hotkey,
     DarkenBackground => darken_background,
     CloseOnEscape => close_on_escape,

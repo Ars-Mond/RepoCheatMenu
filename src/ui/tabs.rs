@@ -483,7 +483,7 @@ pub(super) fn entities(menu: &mut Menu, ctx: &mut TabContext<'_>) {
 /// The game's free camera: on/off, smoothing, current speed and the controls.
 ///
 /// The checkboxes show the game's state and queue a command on click, since the camera lives in the game rather than in the profile.
-fn freecam(ctx: &TabContext<'_>) {
+fn freecam(ctx: &TabContext<'_>, menu: &mut Menu) {
     let ui = ctx.ui;
     let state = ctx.view.freecam;
     let _disabled = ui.begin_disabled(state.is_none());
@@ -491,6 +491,8 @@ fn freecam(ctx: &TabContext<'_>) {
     if ui.checkbox(ctx.t(Text::FreecamEnable), &mut enabled) {
         push_command(Command::SetFreecam(enabled));
     }
+    ui.same_line();
+    toggle_hotkey(ctx, menu, HotkeyTarget::Freecam, Text::FreecamHotkeyHint);
     let mut smoothing = state.is_some_and(|s| s.smoothing);
     if ui.checkbox(ctx.t(Text::FreecamSmoothing), &mut smoothing) {
         push_command(Command::SetFreecamSmoothing(smoothing));
@@ -505,11 +507,11 @@ fn freecam(ctx: &TabContext<'_>) {
     ui.text_wrapped(ctx.t(Text::FreecamControls));
 }
 
-pub(super) fn vision(ctx: &mut TabContext<'_>) {
+pub(super) fn vision(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
-        &mut (),
-        |ctx, ()| {
+        menu,
+        |ctx, menu| {
             let ui = ctx.ui;
             if ctx.section(Text::View) {
                 let mut vision = ctx.cheat.vision;
@@ -520,10 +522,10 @@ pub(super) fn vision(ctx: &mut TabContext<'_>) {
                 ctx.cheat.vision = vision;
             }
             if ctx.section(Text::Freecam) {
-                freecam(ctx);
+                freecam(ctx, menu);
             }
         },
-        |ctx, ()| {
+        |ctx, _menu| {
             let ui = ctx.ui;
             if ctx.section(Text::Flashlight) {
                 let mut flashlight = ctx.cheat.flashlight;
@@ -744,27 +746,50 @@ pub(super) fn level(ctx: &mut TabContext<'_>) {
     );
 }
 
-/// A button with the "freeze extraction" hotkey: a click starts capturing a new key (Escape cancels), and the small button after it removes the hotkey.
+/// The "freeze extraction" hotkey button, disabled on clients.
 fn freeze_hotkey(ctx: &TabContext<'_>, menu: &mut Menu) {
+    let _disabled = ctx.ui.begin_disabled(ctx.view.is_client);
+    toggle_hotkey(
+        ctx,
+        menu,
+        HotkeyTarget::FreezeExtraction,
+        Text::FreezeHotkeyHint,
+    );
+}
+
+/// The setting that stores a toggle hotkey; `None` for the menu hotkey, which has its own wide button in the settings tab and cannot be removed.
+fn toggle_hotkey_field(app: &mut settings::AppSettings, target: HotkeyTarget) -> Option<&mut i32> {
+    match target {
+        HotkeyTarget::FreezeExtraction => Some(&mut app.freeze_extraction_key),
+        HotkeyTarget::Freecam => Some(&mut app.freecam_key),
+        HotkeyTarget::Menu => None,
+    }
+}
+
+/// A small button with a toggle hotkey: a click starts capturing a new key (Escape cancels), and the small button after it removes the hotkey.
+fn toggle_hotkey(ctx: &TabContext<'_>, menu: &mut Menu, target: HotkeyTarget, hint: Text) {
     let ui = ctx.ui;
-    let key = settings::app().freeze_extraction_key;
-    let label = if menu.capturing == Some(HotkeyTarget::FreezeExtraction) {
+    let mut app = settings::app();
+    let Some(key) = toggle_hotkey_field(&mut app, target).map(|key| *key) else {
+        return;
+    };
+    let label = if menu.capturing == Some(target) {
         ctx.t(Text::PressAnyKey).to_owned()
     } else if key == 0 {
         ctx.t(Text::NoHotkey).to_owned()
     } else {
         key_name(key)
     };
-    let _disabled = ui.begin_disabled(ctx.view.is_client);
-    if ui.small_button(format!("{label}###freeze_hotkey")) {
-        menu.capturing = Some(HotkeyTarget::FreezeExtraction);
+    if ui.small_button(format!("{label}###hotkey_{target:?}")) {
+        menu.capturing = Some(target);
     }
-    ctx.tooltip(Text::FreezeHotkeyHint);
+    ctx.tooltip(hint);
     if key != 0 {
         ui.same_line();
-        if ui.small_button("X###clear_freeze_hotkey") {
-            let mut app = settings::app();
-            app.freeze_extraction_key = 0;
+        if ui.small_button(format!("X###clear_hotkey_{target:?}")) {
+            if let Some(key) = toggle_hotkey_field(&mut app, target) {
+                *key = 0;
+            }
             settings::set_app(app);
             save_app_settings();
         }

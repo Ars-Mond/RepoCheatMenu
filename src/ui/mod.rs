@@ -59,6 +59,16 @@ enum HotkeyTarget {
     Menu,
     /// Toggles "freeze extraction".
     FreezeExtraction,
+    /// Toggles the free camera.
+    Freecam,
+}
+
+/// Whether `key` went down since the previous poll; `was_down` keeps the state between polls. Key `0` means no hotkey.
+fn fresh_press(key: i32, was_down: &mut bool) -> bool {
+    let down = key != 0 && input::is_key_down(key);
+    let fresh = down && !*was_down;
+    *was_down = down;
+    fresh
 }
 
 /// State of the menu window that lives on the render thread.
@@ -67,6 +77,7 @@ pub(crate) struct Menu {
     /// Whether Escape was held during the previous poll, so holding it does not close the menu again after reopening.
     escape_was_down: bool,
     freeze_key_was_down: bool,
+    freecam_key_was_down: bool,
     /// The hotkey that the next key press is assigned to.
     capturing: Option<HotkeyTarget>,
     icons: esp::Icons,
@@ -106,6 +117,7 @@ impl Menu {
             hotkey_was_down: false,
             escape_was_down: false,
             freeze_key_was_down: false,
+            freecam_key_was_down: false,
             capturing: None,
             icons: esp::Icons::default(),
             profiles: Vec::new(),
@@ -186,27 +198,32 @@ impl Menu {
         }
     }
 
-    /// Toggles "freeze extraction" on a fresh press of its hotkey, for the host only.
+    /// Polls the toggle hotkeys: "freeze extraction" (host only) and the free camera.
     ///
-    /// The press is ignored while the menu is open and a text field has focus, so typing a letter that happens to be the hotkey does not toggle it.
-    fn poll_freeze_hotkey(&mut self, typing: bool) {
-        let key = settings::app().freeze_extraction_key;
-        let down = key != 0 && input::is_key_down(key);
-        let fresh = down && !self.freeze_key_was_down;
-        self.freeze_key_was_down = down;
+    /// Presses are ignored while the menu is open and a text field has focus, so typing a letter that happens to be a hotkey does not toggle anything.
+    fn poll_toggle_hotkeys(&mut self, typing: bool) {
+        let app = settings::app();
+        let freeze = fresh_press(app.freeze_extraction_key, &mut self.freeze_key_was_down);
+        let freecam = fresh_press(app.freecam_key, &mut self.freecam_key_was_down);
         let typing = typing && MENU_VISIBLE.load(Ordering::Acquire);
-        if !fresh || typing || self.capturing.is_some() || state::view().is_client {
+        if typing || self.capturing.is_some() || !(freeze || freecam) {
             return;
         }
-        let mut cheat = settings::cheat();
-        cheat.extraction.freeze = !cheat.extraction.freeze;
-        settings::set_cheat(cheat);
-        crate::log_info!("freeze extraction: {}", cheat.extraction.freeze);
+        let view = state::view();
+        if freeze && !view.is_client {
+            let mut cheat = settings::cheat();
+            cheat.extraction.freeze = !cheat.extraction.freeze;
+            settings::set_cheat(cheat);
+            crate::log_info!("freeze extraction: {}", cheat.extraction.freeze);
+        }
+        if let Some(camera) = view.freecam.filter(|_| freecam) {
+            state::push_command(state::Command::SetFreecam(!camera.enabled));
+        }
     }
 
     /// While capturing, assigns the first pressed keyboard key to the captured hotkey. Escape cancels.
     ///
-    /// The menu and the freeze hotkeys never share a key: assigning the menu key to the freeze hotkey is refused, and the freeze hotkey is cleared when the menu takes its key.
+    /// Hotkeys never share a key: a toggle hotkey cannot take the menu key, and assigning a key clears any other toggle hotkey that had it.
     fn poll_hotkey_capture(&mut self) {
         let Some(target) = self.capturing else {
             return;
@@ -219,23 +236,29 @@ impl Menu {
         }
         let mut app = settings::app();
         let pressed = (VK_FIRST_KEYBOARD..=0xFE)
-            .filter(|&vk| target != HotkeyTarget::FreezeExtraction || vk != app.menu_key)
+            .filter(|&vk| target == HotkeyTarget::Menu || vk != app.menu_key)
             .find(|&vk| input::is_key_down(vk));
         let Some(vk) = pressed else {
             return;
         };
+        for key in [&mut app.freeze_extraction_key, &mut app.freecam_key] {
+            if *key == vk {
+                *key = 0;
+            }
+        }
+        // The key is still held, so the next poll must not treat it as a toggle press.
         match target {
             HotkeyTarget::Menu => {
                 app.menu_key = vk;
-                if app.freeze_extraction_key == vk {
-                    app.freeze_extraction_key = 0;
-                }
-                // The key is still held, so the next poll must not treat it as a toggle press.
                 self.hotkey_was_down = true;
             }
             HotkeyTarget::FreezeExtraction => {
                 app.freeze_extraction_key = vk;
                 self.freeze_key_was_down = true;
+            }
+            HotkeyTarget::Freecam => {
+                app.freecam_key = vk;
+                self.freecam_key_was_down = true;
             }
         }
         settings::set_app(app);
@@ -288,7 +311,7 @@ impl ImguiRenderLoop for Menu {
     ) {
         self.poll_hotkey_capture();
         self.poll_hotkey();
-        self.poll_freeze_hotkey(ctx.io().want_text_input);
+        self.poll_toggle_hotkeys(ctx.io().want_text_input);
     }
 
     fn render(&mut self, ui: &mut Ui) {
@@ -345,7 +368,7 @@ impl ImguiRenderLoop for Menu {
                     match index {
                         0 => tabs::stats(&mut ctx),
                         1 => tabs::entities(self, &mut ctx),
-                        2 => tabs::vision(&mut ctx),
+                        2 => tabs::vision(self, &mut ctx),
                         3 => tabs::valuables(self, &mut ctx),
                         4 => tabs::items(self, &mut ctx),
                         5 => tabs::level(&mut ctx),

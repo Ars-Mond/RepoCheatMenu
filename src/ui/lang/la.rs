@@ -181,6 +181,7 @@ pub(super) const TEXTS: Translation = Translation {
     press_any_key: "Preme clavem...",
     no_hotkey: "nulla clavis",
     freeze_hotkey_hint: "Clavis quae extractionem sistit vel solvit, etiam indice clauso. Preme et clavem tange; Escape abrogat",
+    freecam_hotkey_hint: "Clavis quae cameram liberam accendit vel exstinguit, etiam tabula clausa. Preme et clavem elige; Escape abrogat",
     clear_hotkey: "Clavem removere",
     darken_background: "Scaenam post indicem obscurare",
     close_on_escape: "Indicem per Escape claudere",

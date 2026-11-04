@@ -181,6 +181,7 @@ pub(super) const TEXTS: Translation = Translation {
     press_any_key: "Paina mitä tahansa näppäintä...",
     no_hotkey: "ei näppäintä",
     freeze_hotkey_hint: "Pikanäppäin, joka jäädyttää tai vapauttaa poiston myös valikon ollessa suljettuna. Napsauta ja paina näppäintä; Escape peruuttaa",
+    freecam_hotkey_hint: "Pikanäppäin, joka kytkee vapaan kameran päälle tai pois myös valikon ollessa suljettuna. Napsauta ja paina näppäintä; Escape peruuttaa",
     clear_hotkey: "Poista pikanäppäin",
     darken_background: "Tummenna näyttö valikon takana",
     close_on_escape: "Sulje valikko Escape-näppäimellä",

@@ -181,6 +181,7 @@ pub(super) const TEXTS: Translation = Translation {
     press_any_key: "Притисни тастер...",
     no_hotkey: "нема тастера",
     freeze_hotkey_hint: "Пречица која замрзава или одмрзава екстракцију, и када је мени затворен. Кликни и притисни тастер; Escape отказује",
+    freecam_hotkey_hint: "Тастер који укључује и искључује слободну камеру, и када је мени затворен. Кликни и притисни тастер; Escape отказује",
     clear_hotkey: "Уклони пречицу",
     darken_background: "Затамни екран иза менија",
     close_on_escape: "Затвори мени тастером Escape",

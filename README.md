@@ -59,7 +59,7 @@ Files the mod creates in the game folder. On the first launch, missing config fi
 | File | Purpose |
 |---|---|
 | `repo_cheat_menu.log` | startup and error log |
-| `repo_cheat_menu.toml` | menu hotkey, closing the menu with Escape, freeze extraction hotkey, language, background dimming, ESP colors and text sizes |
+| `repo_cheat_menu.toml` | menu hotkey, closing the menu with Escape, freeze extraction and free camera hotkeys, language, background dimming, ESP colors and text sizes |
 | `configs/<name>.toml` | settings profiles; `default` is loaded on startup |
 | `cosmetic_backups/<save>_<date>_<time>.bkp` | backups of the game's cosmetics save file (`MetaSave.es3`) made from the Cosmetics tab |
 
@@ -90,7 +90,7 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
 - **Entities**
   - Enemies: spawn (host), kill all (host), enemies ignore you (host), no grab time limit (host), ESP mode
   - Players: ESP mode, tumble / kill / revive the selected player (host), switch voice chat between alive and dead
-- **Vision**: better vision, third person, field of view, the game's free camera with optional smoothing, flashlight intensity and angle, flashlight while crouching, full dead head battery
+- **Vision**: better vision, third person, field of view, the game's free camera with optional smoothing and a hotkey, flashlight intensity and angle, flashlight while crouching, full dead head battery
 - **Valuables**: ESP mode within a distance, no damage (host), set all prices to zero or maximum (host), extraction points ESP (the active point turns yellow while frozen), freeze extraction with an optional hotkey (host), activate the next extraction point, spawn a valuable with a starting price (host)
 - **Items**: full weapon battery (host), laser sight, spawn items (host)
 - **Level**: change the completed levels count (host), skip to the next level (host), reveal the map (removes the cover from unexplored rooms), map filter (host)

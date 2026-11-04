@@ -181,6 +181,7 @@ pub(super) const TEXTS: Translation = Translation {
     press_any_key: "Pressione uma tecla...",
     no_hotkey: "sem tecla",
     freeze_hotkey_hint: "Atalho que congela ou descongela a extração, mesmo com o menu fechado. Clique e pressione uma tecla; Escape cancela",
+    freecam_hotkey_hint: "Atalho que liga ou desliga a câmera livre, inclusive com o menu fechado. Clique e pressione uma tecla; Escape cancela",
     clear_hotkey: "Remover o atalho",
     darken_background: "Escurecer a tela atrás do menu",
     close_on_escape: "Fechar o menu com Escape",

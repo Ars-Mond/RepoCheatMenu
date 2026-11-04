@@ -449,6 +449,8 @@ settings_table! {
         close_on_escape: bool = true,
         /// Virtual-key code that toggles "freeze extraction", 1..=254; `0` means no hotkey. Never equal to `menu_key`.
         freeze_extraction_key: i32 = 0,
+        /// Virtual-key code that toggles the free camera, 1..=254; `0` means no hotkey. Never equal to `menu_key` or `freeze_extraction_key`.
+        freecam_key: i32 = 0,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
     }
@@ -456,15 +458,20 @@ settings_table! {
 
 impl AppSettings {
     /// Replaces invalid values with valid ones.
+    ///
+    /// An out-of-range toggle hotkey, or one that repeats an earlier hotkey, is removed.
     #[must_use]
     pub(crate) fn validated(mut self) -> Self {
         if !(1..=0xFE).contains(&self.menu_key) {
             self.menu_key = DEFAULT_MENU_KEY;
         }
-        if !(1..=0xFE).contains(&self.freeze_extraction_key)
-            || self.freeze_extraction_key == self.menu_key
-        {
-            self.freeze_extraction_key = 0;
+        let mut taken = vec![self.menu_key];
+        for key in [&mut self.freeze_extraction_key, &mut self.freecam_key] {
+            if !(1..=0xFE).contains(key) || taken.contains(key) {
+                *key = 0;
+            } else {
+                taken.push(*key);
+            }
         }
         self.esp_colors = self.esp_colors.clamped();
         self.esp_text_sizes = self.esp_text_sizes.clamped();
@@ -554,6 +561,17 @@ mod tests {
         assert_eq!(app.validated().freeze_extraction_key, 0);
         app.freeze_extraction_key = 0x1FF;
         assert_eq!(app.validated().freeze_extraction_key, 0);
+    }
+
+    #[test]
+    fn validated_drops_repeated_freecam_hotkey() {
+        let mut app = AppSettings::DEFAULT;
+        app.freeze_extraction_key = 0x46;
+        app.freecam_key = 0x47;
+        assert_eq!(app.validated().freecam_key, 0x47);
+        app.freecam_key = 0x46;
+        let app = app.validated();
+        assert_eq!((app.freeze_extraction_key, app.freecam_key), (0x46, 0));
     }
 
     #[test]

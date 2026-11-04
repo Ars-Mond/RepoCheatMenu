@@ -181,6 +181,7 @@ pub(super) const TEXTS: Translation = Translation {
     press_any_key: "Taste drücken...",
     no_hotkey: "keine Taste",
     freeze_hotkey_hint: "Hotkey, der die Extraktion einfriert oder freigibt, auch bei geschlossenem Menü. Klicken und Taste drücken; Escape bricht ab",
+    freecam_hotkey_hint: "Hotkey, der die freie Kamera ein- oder ausschaltet, auch bei geschlossenem Menü. Klicken und Taste drücken; Escape bricht ab",
     clear_hotkey: "Hotkey entfernen",
     darken_background: "Bildschirm hinter dem Menü abdunkeln",
     close_on_escape: "Menü mit Escape schließen",
