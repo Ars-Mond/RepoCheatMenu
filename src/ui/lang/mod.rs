@@ -1,18 +1,22 @@
 //! Interface strings in every supported language.
 //!
-//! Each language lives in its own file named by its ISO 639-1 code ([`en`], [`ru`], [`la`], [`sr`], [`fi`], [`de`], [`pt`]) as a [`Translation`] constant compiled into the DLL, so nothing is read from disk.
+//! Each language lives in its own file named by its ISO 639-1 code ([`en`], [`ru`], [`la`], [`sr`], [`fi`], [`de`], [`pt`], [`zh`], [`ja`], [`ko`]) as a [`Translation`] constant compiled into the DLL, so nothing is read from disk.
 //! A missing or misspelled string in a language file is a compile error, because every [`Translation`] field must be set.
 //!
 //! To add a language: add a variant to [`Language`], copy `en.rs` to a new file with the translated strings, declare the module below and map the variant in [`translation`].
-//! The embedded font has Latin, Latin-1 and Cyrillic glyphs only, so other characters render as `?`.
+//! The interface font covers Latin, Latin-1 and Cyrillic; Chinese, Japanese and Korean characters come from a second font that `build.rs` cuts down to the characters these files use, and that only rasterizes them (see [`wide_characters`]).
+//! Any other character renders as `?`.
 
 mod de;
 mod en;
 mod fi;
+mod ja;
+mod ko;
 mod la;
 mod pt;
 mod ru;
 mod sr;
+mod zh;
 
 use crate::settings::Language;
 
@@ -31,8 +35,7 @@ macro_rules! texts {
         }
 
         impl Text {
-            /// Every key, for completeness checks.
-            #[cfg(test)]
+            /// Every key.
             const ALL: &'static [Text] = &[$( Text::$key, )*];
 
             /// Returns the string in `lang`.
@@ -56,7 +59,34 @@ fn translation(lang: Language) -> &'static Translation {
         Language::Finnish => &fi::TEXTS,
         Language::German => &de::TEXTS,
         Language::Portuguese => &pt::TEXTS,
+        Language::Chinese => &zh::TEXTS,
+        Language::Japanese => &ja::TEXTS,
+        Language::Korean => &ko::TEXTS,
     }
+}
+
+/// Whether the interface font itself has a glyph for `c`: the ranges of `FontGlyphRanges::cyrillic`, which also cover Latin and Latin-1. `build.rs` has a copy that must stay equal.
+pub(super) fn in_base_font(c: char) -> bool {
+    matches!(c, '\u{20}'..='\u{FF}' | '\u{400}'..='\u{52F}' | '\u{2DE0}'..='\u{2DFF}' | '\u{A640}'..='\u{A69F}')
+}
+
+/// Every character of every string and language name that the interface font lacks, sorted and without repeats.
+///
+/// The CJK font is rasterized for exactly these characters, which keeps the font atlas small although the font file holds tens of thousands of glyphs.
+pub(super) fn wide_characters() -> Vec<char> {
+    let strings = Language::ALL.iter().flat_map(|&lang| {
+        Text::ALL
+            .iter()
+            .map(move |text| text.get(lang))
+            .chain(std::iter::once(lang.native_name()))
+    });
+    let mut chars: Vec<char> = strings
+        .flat_map(str::chars)
+        .filter(|&c| !in_base_font(c))
+        .collect();
+    chars.sort_unstable();
+    chars.dedup();
+    chars
 }
 
 texts! {
@@ -296,9 +326,22 @@ mod tests {
         );
     }
 
-    /// Characters the embedded font is built with: `FontGlyphRanges::cyrillic`, which also covers Latin and Latin-1.
+    /// Blocks the CJK font is used for: CJK punctuation, hiragana and katakana, ideographs, Hangul syllables and fullwidth forms.
+    fn in_cjk_font(c: char) -> bool {
+        matches!(c, '\u{3000}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{FF00}'..='\u{FFEF}')
+    }
+
+    /// Characters that render: the interface font, or a CJK block taken from the second font.
     fn in_font(c: char) -> bool {
-        matches!(c, '\u{20}'..='\u{FF}' | '\u{400}'..='\u{52F}' | '\u{2DE0}'..='\u{2DFF}' | '\u{A640}'..='\u{A69F}')
+        in_base_font(c) || in_cjk_font(c)
+    }
+
+    #[test]
+    fn wide_characters_are_sorted_cjk_only() {
+        let chars = wide_characters();
+        assert!(chars.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(chars.iter().all(|&c| in_cjk_font(c)));
+        assert!(chars.contains(&'中') && chars.contains(&'한'));
     }
 
     #[test]

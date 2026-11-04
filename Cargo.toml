@@ -18,6 +18,10 @@ hudhook = { version = "0.9.3", default-features = false, features = ["dx11"] }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.8"
 
+[build-dependencies]
+# Subsets the CJK font in build.rs to the characters the translations use. Only the build script uses it, so it adds nothing to the DLL; the pure Rust deflate backend avoids building zlib from C.
+allsorts = { version = "0.17.0", default-features = false, features = ["flate2_rust"] }
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

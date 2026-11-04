@@ -96,11 +96,11 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
 - **Level**: change the completed levels count (host), skip to the next level (host), reveal the map (removes the cover from unexplored rooms), map filter (host)
 - **Miscellaneous**: truck ESP, teleport to truck, set currency (host)
 - **Cosmetics**: catalog of every cosmetic with search and rarity filters, unlock several cosmetics at once (selected with Ctrl / Shift), add or remove cosmetic tokens of any rarity, back up the cosmetics save file and restore a backup, open the backups folder, unlock or reset the collection
-- **Settings**: language (English, Russian, Latin, Serbian in Cyrillic, Finnish, German, Portuguese), menu hotkey (hotkeys can be combined with Ctrl, Shift and Alt), closing the menu with Escape, background dimming, ESP colors and text size per group, profiles
+- **Settings**: language (English, Russian, Latin, Serbian in Cyrillic, Finnish, German, Portuguese, Simplified Chinese, Japanese, Korean), menu hotkey (hotkeys can be combined with Ctrl, Shift and Alt), closing the menu with Escape, background dimming, ESP colors and text size per group, profiles
 
 Differences from the original:
 
-- The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and the JetBrains Mono font embedded in the DLL (`resources/fonts/jetbrains_mono`), ESP icons are simple shapes.
+- The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and fonts embedded in the DLL: JetBrains Mono (`resources/fonts/jetbrains_mono`) for Latin and Cyrillic, plus Sarasa Mono Slab SC (`resources/fonts/sarasa_mono`) for Chinese, Japanese and Korean. At build time `build.rs` cuts Sarasa down to the characters the translations use (with the `allsorts` crate), so the DLL embeds about 300 KB of it instead of 25 MB; the build fails if a translation uses a character the font lacks. ESP icons are simple shapes, except the extraction point icon (`resources/icons`).
 - X-ray highlighting uses Unity's built-in `Hidden/Internal-Colored` shader, tinted with the ESP color of each group, instead of the shader from the original asset bundle; enemies can be highlighted too.
 - ESP of enemies, players, valuables and cosmetic boxes has one mode selector: off, text, box, text + box, x-ray, text + x-ray. Box and x-ray modes add a vertical bar on the right with health (enemies, players) or durability (valuables, cosmetic boxes).
 - The map filter overrides the game's level choice only while at least one map is banned.

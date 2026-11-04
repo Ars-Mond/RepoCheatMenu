@@ -32,6 +32,10 @@ const FONT_DATA: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/resources/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf"
 ));
+/// Sarasa Mono Slab SC Regular cut down by `build.rs` to the Chinese, Japanese and Korean characters of the translations; merged into the interface font.
+///
+/// One regional variant serves all three languages; it draws Han characters in the Simplified Chinese style.
+const CJK_FONT_DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cjk_subset.ttf"));
 /// How long a profile operation result stays on screen.
 const STATUS_DURATION: Duration = Duration::from_secs(3);
 /// `VK_ESCAPE`: cancels hotkey capture.
@@ -271,6 +275,27 @@ impl Menu {
     }
 }
 
+/// Builds an ImGui glyph range list for sorted, distinct characters: pairs of first and last code points of each run, ended by `0`.
+///
+/// The list must outlive the font atlas, which lives as long as the ImGui context, so it is leaked; this runs once when the context is created.
+fn glyph_ranges(chars: &[char]) -> &'static [u32] {
+    Box::leak(range_pairs(chars).into_boxed_slice())
+}
+
+/// The run pairs of [`glyph_ranges`], ended by `0`.
+fn range_pairs(chars: &[char]) -> Vec<u32> {
+    let mut ranges: Vec<u32> = Vec::with_capacity(chars.len() * 2 + 1);
+    for code in chars.iter().map(|&c| u32::from(c)) {
+        match ranges.last_mut() {
+            // Consecutive code points extend the current run.
+            Some(last) if last.checked_add(1) == Some(code) => *last = code,
+            _ => ranges.extend([code, code]),
+        }
+    }
+    ranges.push(0);
+    ranges
+}
+
 /// Saves app preferences, logging failures.
 fn save_app_settings() {
     if let Err(e) = config::save_app() {
@@ -294,17 +319,26 @@ impl ImguiRenderLoop for Menu {
         io.config_flags |= ConfigFlags::NO_MOUSE_CURSOR_CHANGE;
 
         // The first font is the interface default; the second, larger one is scaled down for ESP labels so they stay sharp at any configured size.
-        for size_pixels in [FONT_SIZE, esp::FONT_SIZE] {
-            ctx.fonts().add_font(&[FontSource::TtfData {
-                data: FONT_DATA,
-                size_pixels,
-                config: Some(FontConfig {
-                    // Latin, Latin-1 (includes `°`) and Cyrillic.
-                    glyph_ranges: FontGlyphRanges::cyrillic(),
-                    ..FontConfig::default()
-                }),
-            }]);
-        }
+        // Only the interface font shows translated strings, so only it gets the CJK glyphs, merged in as a second source.
+        let base = |size_pixels| FontSource::TtfData {
+            data: FONT_DATA,
+            size_pixels,
+            config: Some(FontConfig {
+                // Latin, Latin-1 (includes `°`) and Cyrillic.
+                glyph_ranges: FontGlyphRanges::cyrillic(),
+                ..FontConfig::default()
+            }),
+        };
+        let cjk = FontSource::TtfData {
+            data: CJK_FONT_DATA,
+            size_pixels: FONT_SIZE,
+            config: Some(FontConfig {
+                glyph_ranges: FontGlyphRanges::from_slice(glyph_ranges(&lang::wide_characters())),
+                ..FontConfig::default()
+            }),
+        };
+        ctx.fonts().add_font(&[base(FONT_SIZE), cjk]);
+        ctx.fonts().add_font(&[base(esp::FONT_SIZE)]);
         crate::log_info!("ImGui context initialized");
     }
 
@@ -459,5 +493,14 @@ mod tests {
         let all = 0x46 | settings::HOTKEY_ALT | settings::HOTKEY_SHIFT | settings::HOTKEY_CTRL;
         assert_eq!(modifier_prefix(all), "Ctrl+Shift+Alt+");
         assert_eq!(modifier_prefix(0x46 | settings::HOTKEY_ALT), "Alt+");
+    }
+
+    #[test]
+    fn glyph_ranges_merge_consecutive_characters() {
+        assert_eq!(range_pairs(&[]), [0]);
+        assert_eq!(
+            range_pairs(&['あ', 'ぃ', 'い', '中']),
+            [0x3042, 0x3044, 0x4E2D, 0x4E2D, 0]
+        );
     }
 }

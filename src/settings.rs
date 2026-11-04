@@ -22,11 +22,15 @@ pub(crate) enum Language {
     Finnish,
     German,
     Portuguese,
+    /// Simplified Chinese.
+    Chinese,
+    Japanese,
+    Korean,
 }
 
 impl Language {
     /// All languages in the order shown in the UI.
-    pub(crate) const ALL: [Language; 7] = [
+    pub(crate) const ALL: [Language; 10] = [
         Language::English,
         Language::Russian,
         Language::Latin,
@@ -34,6 +38,9 @@ impl Language {
         Language::Finnish,
         Language::German,
         Language::Portuguese,
+        Language::Chinese,
+        Language::Japanese,
+        Language::Korean,
     ];
 
     /// Native name of the language.
@@ -46,6 +53,9 @@ impl Language {
             Language::Finnish => "Suomi",
             Language::German => "Deutsch",
             Language::Portuguese => "Português",
+            Language::Chinese => "简体中文",
+            Language::Japanese => "日本語",
+            Language::Korean => "한국어",
         }
     }
 }
