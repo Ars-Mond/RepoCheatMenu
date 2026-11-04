@@ -1,0 +1,268 @@
+//! Interface strings in every supported language.
+//!
+//! Each language lives in its own file ([`en`], [`ru`]) as a [`Translation`] constant compiled into the DLL, so nothing is read from disk.
+//! A missing or misspelled string in a language file is a compile error, because every [`Translation`] field must be set.
+//!
+//! To add a language: add a variant to [`Language`], copy `en.rs` to a new file with the translated strings, declare the module below and map the variant in [`translation`].
+
+mod en;
+mod ru;
+
+use crate::settings::Language;
+
+/// Declares [`Text`], the matching [`Translation`] fields and [`Text::get`] from a `Key => field` list.
+macro_rules! texts {
+    ($( $key:ident => $field:ident, )*) => {
+        /// Identifier of a translatable interface string.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum Text {
+            $( $key, )*
+        }
+
+        /// Every interface string of one language, one field per [`Text`] key.
+        pub(super) struct Translation {
+            $( $field: &'static str, )*
+        }
+
+        impl Text {
+            /// Every key, for completeness checks.
+            #[cfg(test)]
+            const ALL: &'static [Text] = &[$( Text::$key, )*];
+
+            /// Returns the string in `lang`.
+            pub(crate) fn get(self, lang: Language) -> &'static str {
+                let translation = translation(lang);
+                match self {
+                    $( Text::$key => translation.$field, )*
+                }
+            }
+        }
+    };
+}
+
+/// Returns the strings of `lang`.
+fn translation(lang: Language) -> &'static Translation {
+    match lang {
+        Language::English => &en::TEXTS,
+        Language::Russian => &ru::TEXTS,
+    }
+}
+
+texts! {
+    TabStats => tab_stats,
+    TabEntities => tab_entities,
+    TabVision => tab_vision,
+    TabValuables => tab_valuables,
+    TabItems => tab_items,
+    TabLevel => tab_level,
+    TabMisc => tab_misc,
+    TabCosmetics => tab_cosmetics,
+    TabSettings => tab_settings,
+
+    Health => health,
+    Godmode => godmode,
+    HealToMax => heal_to_max,
+    CurrentHealth => current_health,
+    NotInGame => not_in_game,
+
+    Movement => movement,
+    InfiniteStamina => infinite_stamina,
+    Default => default,
+    WalkingSpeed => walking_speed,
+    RunningSpeed => running_speed,
+    CrouchingSpeed => crouching_speed,
+    InfiniteJumps => infinite_jumps,
+    DontTumble => dont_tumble,
+    DontTumbleHint => dont_tumble_hint,
+
+    Grab => grab,
+    HighStrength => high_strength,
+    GrabStrength => grab_strength,
+    GrabStrengthHint => grab_strength_hint,
+    AvailableIfHost => available_if_host,
+    HostOnly => host_only,
+    UnlimitedRange => unlimited_range,
+    NoOvercharge => no_overcharge,
+
+    Powerups => powerups,
+    AutoApplyUpgrades => auto_apply_upgrades,
+    ChooseUpgrades => choose_upgrades,
+    ManualApplication => manual_application,
+    NothingAvailable => nothing_available,
+    CrouchRest => crouch_rest,
+    ExtraJump => extra_jump,
+    Range => range,
+    SprintSpeed => sprint_speed,
+    Stamina => stamina,
+    Strength => strength,
+    Launch => launch,
+    Wings => wings,
+    HealthUpgrade => health_upgrade,
+    PlayersCount => players_count,
+    Climb => climb,
+    HeadBattery => head_battery,
+    Unknown => unknown,
+
+    HealthPacks => health_packs,
+    ApplyAidKit => apply_aid_kit,
+    Small => small,
+    Medium => medium,
+    Large => large,
+
+    Enemies => enemies,
+    Spawn => spawn,
+    KillAllEnemies => kill_all_enemies,
+    NoAggro => no_aggro,
+    NoGrabLimit => no_grab_limit,
+    DisplayThroughWalls => display_through_walls,
+
+    Players => players,
+    Esp => esp,
+    EspOff => esp_off,
+    EspLabel => esp_label,
+    EspBox => esp_box,
+    EspLabelBox => esp_label_box,
+    EspXRay => esp_xray,
+    EspLabelXRay => esp_label_xray,
+    Tumble => tumble,
+    Kill => kill,
+    Revive => revive,
+    VoiceChat => voice_chat,
+    Alive => alive,
+    Dead => dead,
+
+    View => view,
+    BetterVision => better_vision,
+    ThirdPerson => third_person,
+    FieldOfView => field_of_view,
+    Flashlight => flashlight,
+    LightIntensity => light_intensity,
+    IlluminationAngle => illumination_angle,
+    WorksWhileCrouching => works_while_crouching,
+    DeadHead => dead_head,
+    MaxBatteryHead => max_battery_head,
+
+    Visuals => visuals,
+    WithinSelectedDistance => within_selected_distance,
+    DisplayDistance => display_distance,
+    Meters => meters,
+    Value => value,
+    NoDamageValuables => no_damage_valuables,
+    ChangeValue => change_value,
+    ToZero => to_zero,
+    ToMax => to_max,
+    Extraction => extraction,
+    FreezeExtract => freeze_extract,
+    ActivateNext => activate_next,
+    SpawnHeader => spawn_header,
+    StartingValue => starting_value,
+    ValueHint => value_hint,
+
+    Guns => guns,
+    MaxBatteryGun => max_battery_gun,
+    LaserCrosshair => laser_crosshair,
+
+    General => general,
+    LevelsCompleted => levels_completed,
+    NextLevel => next_level,
+    RevealMap => reveal_map,
+    RevealMapHint => reveal_map_hint,
+    MapFilter => map_filter,
+    MapFilterHint => map_filter_hint,
+
+    Truck => truck,
+    TeleportTruck => teleport_truck,
+    Cosmetics => cosmetics,
+    UnlockAll => unlock_all,
+    ResetCosmetic => reset_cosmetic,
+    RemoveCosmeticLimit => remove_cosmetic_limit,
+    EnableBeforeLevel => enable_before_level,
+    CosmeticBoxesEsp => cosmetic_boxes_esp,
+    TeleportFarthestBox => teleport_farthest_box,
+    CosmeticBox => cosmetic_box,
+    RarityCommon => rarity_common,
+    RarityUncommon => rarity_uncommon,
+    RarityRare => rarity_rare,
+    RarityUltraRare => rarity_ultra_rare,
+    Tokens => tokens,
+    TokensHint => tokens_hint,
+    Rarity => rarity,
+    TokenCount => token_count,
+    AddTokens => add_tokens,
+    RemoveLastToken => remove_last_token,
+    Skins => skins,
+    UnlockedCount => unlocked_count,
+    SearchHint => search_hint,
+    AllRarities => all_rarities,
+    OnlyLocked => only_locked,
+    HideUnfinished => hide_unfinished,
+    UnfinishedHint => unfinished_hint,
+    UnlockedMark => unlocked_mark,
+    SelectShown => select_shown,
+    ClearSelection => clear_selection,
+    UnlockSelected => unlock_selected,
+    Backup => backup,
+    BackupCreate => backup_create,
+    OpenBackupFolder => open_backup_folder,
+    Restore => restore,
+    RestoreHint => restore_hint,
+    BackupCreated => backup_created,
+    BackupRestored => backup_restored,
+    PreviousSavedAs => previous_saved_as,
+    CosmeticsNotLoaded => cosmetics_not_loaded,
+    Currency => currency,
+    Current => current,
+    Set => set,
+    CurrencyHint => currency_hint,
+
+    SettingsHeader => settings_header,
+    Language => language,
+    MenuHotkey => menu_hotkey,
+    PressAnyKey => press_any_key,
+    NoHotkey => no_hotkey,
+    FreezeHotkeyHint => freeze_hotkey_hint,
+    ClearHotkey => clear_hotkey,
+    DarkenBackground => darken_background,
+    CloseOnEscape => close_on_escape,
+    EspColors => esp_colors,
+    ColorEnemies => color_enemies,
+    ColorPlayers => color_players,
+    ColorValuables => color_valuables,
+    ColorExtractionActive => color_extraction_active,
+    ColorExtractionInactive => color_extraction_inactive,
+    ColorTruck => color_truck,
+    LabelSize => label_size,
+    ResetColors => reset_colors,
+
+    Profile => profile,
+    SaveAs => save_as,
+    ProfileNameHint => profile_name_hint,
+    Load => load,
+    Save => save,
+    Delete => delete,
+    ResetDefaults => reset_defaults,
+    DefaultHint => default_hint,
+    InvalidProfileName => invalid_profile_name,
+    Saved => saved,
+    Loaded => loaded,
+    Deleted => deleted,
+    Failed => failed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_is_translated() {
+        for &text in Text::ALL {
+            for lang in Language::ALL {
+                assert!(!text.get(lang).is_empty(), "{text:?} is empty in {lang:?}");
+            }
+        }
+        assert_ne!(
+            Text::Godmode.get(Language::English),
+            Text::Godmode.get(Language::Russian)
+        );
+    }
+}

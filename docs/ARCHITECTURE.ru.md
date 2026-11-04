@@ -50,4 +50,4 @@
 1. Описать класс через `mono_class!` в `game/classes.rs` (или в `game/unity.rs` для типов движка) и добавить его в `resolve_all`.
 2. Поставить хук в `game/hooks.rs` или добавить `Command` в `game/state.rs` и выполнить её в `game/world.rs`.
 3. Добавить поле настроек в `settings.rs`: оно автоматически попадёт в профили TOML.
-4. Добавить строки в `ui/lang.rs` и виджет в `ui/tabs.rs`.
+4. Добавить ключ в `ui/lang/mod.rs`, его текст в каждый файл языка (`ui/lang/en.rs`, `ui/lang/ru.rs`) и виджет в `ui/tabs.rs`.
