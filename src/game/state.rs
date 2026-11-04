@@ -207,6 +207,23 @@ impl CosmeticsView {
     }
 }
 
+/// How many cosmetic boxes this game counts in the current level.
+///
+/// Every player checks the limit in their own game when a box is extracted, so the host's settings do not change the limit of other players.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BoxLimitView {
+    /// Boxes counted so far in this level.
+    pub(crate) extracted: usize,
+    /// Boxes this game counts in this level, with the menu's options applied; `None` when the check is switched off.
+    pub(crate) limit: Option<i32>,
+    /// What the game itself allows now, which is the limit of players without the menu.
+    pub(crate) game_limit: i32,
+    /// The most the game ever allows, reached after enough completed levels.
+    pub(crate) max_limit: i32,
+    /// Seconds left of the client anti-cheat timer: a client that reaches the results screen before it runs out loses the level's boxes and is dropped from the lobby.
+    pub(crate) cooldown: f32,
+}
+
 /// State of the game's free camera.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FreecamView {
@@ -268,6 +285,8 @@ pub(crate) struct GameView {
     pub(crate) truck_available: bool,
     /// The game's free camera, while its command handler exists.
     pub(crate) freecam: Option<FreecamView>,
+    /// The cosmetic box limit of the current level, while a level is being played.
+    pub(crate) box_limit: Option<BoxLimitView>,
     /// The cosmetics collection, once `MetaManager` has loaded it.
     pub(crate) cosmetics: Option<CosmeticsView>,
 }

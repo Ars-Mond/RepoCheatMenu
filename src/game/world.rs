@@ -20,10 +20,10 @@ use super::classes::{
     read_static, write,
 };
 use super::state::{
-    self, BackupResult, COSMETIC_RARITIES, COSMETIC_RARITY_COLORS, Command, CosmeticInfo,
-    CosmeticStage, CosmeticsView, EspFrame, EspMarker, FreecamView, GameView, HealthPackKind,
-    LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts, ObjectId, PlayerInfo, ScreenRect, UpgradeKind,
-    UsableItem,
+    self, BackupResult, BoxLimitView, COSMETIC_RARITIES, COSMETIC_RARITY_COLORS, Command,
+    CosmeticInfo, CosmeticStage, CosmeticsView, EspFrame, EspMarker, FreecamView, GameView,
+    HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts, ObjectId, PlayerInfo, ScreenRect,
+    UpgradeKind, UsableItem,
 };
 use super::unity::{
     self, Application, Behaviour, Bounds, CallError, CallResult, Camera, Collider, Color,
@@ -1121,6 +1121,45 @@ fn apply_box_spawn(mode: BoxSpawn) -> CallResult<()> {
     Ok(())
 }
 
+/// Reads the cosmetic box limit of the current level, mirroring the check in `CosmeticWorldObject.ExtractRPC`.
+///
+/// The game counts a box while fewer than `loops + 1` have been counted, where `loops` is `levelsCompleted / cosmeticWorldObjectsLevelLoop` clamped to `cosmeticWorldObjectsLevelLoopsMax`, and skips the check when the director spawns every rarity.
+/// The values are computed here rather than through `CosmeticWorldObjectLevelLoopsClampedGet`, which the "max box attempts" hook replaces.
+fn box_limit_view(remove_limit: bool) -> Option<BoxLimitView> {
+    if !in_game() {
+        return None;
+    }
+    // SAFETY: the static field addresses were resolved at startup.
+    let (valuables, run, round) = unsafe {
+        (
+            read_static(ValuableDirector::instance()).non_null()?,
+            read_static(RunManager::instance()).non_null()?,
+            read_static(RoundDirector::instance()).non_null()?,
+        )
+    };
+    // SAFETY: the three objects are live; the extracted list holds enum values stored as `int`.
+    let (step, max_loops, levels, debug, cooldown, extracted) = unsafe {
+        (
+            read(valuables.cosmetic_world_objects_level_loop()),
+            read(valuables.cosmetic_world_objects_level_loops_max()),
+            read(run.levels_completed()),
+            read(valuables.cosmetic_world_object_debug()),
+            read(run.cosmetic_world_object_cooldown()),
+            mono::list_slice::<i32>(read(round.cosmetic_world_objects_extracted())).len(),
+        )
+    };
+    let max_loops = max_loops.max(0);
+    let game_loops = levels.checked_div(step).unwrap_or(0).clamp(0, max_loops);
+    let loops = if remove_limit { max_loops } else { game_loops };
+    Some(BoxLimitView {
+        extracted,
+        limit: (debug != CosmeticBoxDebug::all()).then_some(loops + 1),
+        game_limit: game_loops + 1,
+        max_limit: max_loops + 1,
+        cooldown: cooldown.max(0.0),
+    })
+}
+
 /// Level the freecam was switched on in, as an object id; `0` while it is off.
 static FREECAM_LEVEL: AtomicUsize = AtomicUsize::new(0);
 
@@ -1393,6 +1432,7 @@ fn build_view() -> GameView {
     }
     view.cosmetics = cosmetics_view();
     view.freecam = freecam_view();
+    view.box_limit = box_limit_view(settings::cheat().cosmetics.remove_limit);
     view
 }
 

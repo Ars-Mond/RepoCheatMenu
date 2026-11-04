@@ -857,6 +857,8 @@ pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
 const BACKUP_LIST_REFRESH: Duration = Duration::from_secs(2);
 /// How long a backup operation result stays on screen; longer than profile results because it shows file names.
 const BACKUP_STATUS_DURATION: Duration = Duration::from_secs(6);
+/// Color of warnings in the menu, such as a running client timer.
+const WARNING_COLOR: [f32; 4] = [1.0, 0.8, 0.2, 1.0];
 
 /// Text colors of cosmetic rarities, by rarity index.
 const RARITY_COLORS: [[f32; 4]; COSMETIC_RARITIES] = [
@@ -1078,6 +1080,33 @@ fn cosmetic_boxes(ctx: &mut TabContext<'_>, menu: &mut Menu) {
     let ui = ctx.ui;
     if !ctx.section(Text::CosmeticBoxes) {
         return;
+    }
+    if let Some(limit) = ctx.view.box_limit {
+        let counted = match limit.limit {
+            Some(max) => format!("{}: {} / {max}", ctx.t(Text::BoxesCounted), limit.extracted),
+            None => format!(
+                "{}: {} ({})",
+                ctx.t(Text::BoxesCounted),
+                limit.extracted,
+                ctx.t(Text::BoxesNoLimit)
+            ),
+        };
+        ui.text(counted);
+        ctx.tooltip(Text::BoxLimitHint);
+        ui.text(format!(
+            "{}: {} / {}",
+            ctx.t(Text::BoxGameLimit),
+            limit.game_limit,
+            limit.max_limit
+        ));
+        ctx.tooltip(Text::BoxLimitHint);
+        if limit.cooldown > 0.0 {
+            ui.text_colored(
+                WARNING_COLOR,
+                format!("{}: {:.0} s", ctx.t(Text::BoxCooldown), limit.cooldown),
+            );
+            ctx.tooltip(Text::BoxCooldownHint);
+        }
     }
     let mut cosmetics = ctx.cheat.cosmetics;
     ui.checkbox(

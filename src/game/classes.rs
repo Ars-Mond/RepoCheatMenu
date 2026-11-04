@@ -203,6 +203,7 @@ mono_class! {
         field levels_completed: i32 = c"levelsCompleted";
         field level_is_shop: MonoBool = c"levelIsShop";
         field cosmetic_world_object_bad_luck_count: i32 = c"cosmeticWorldObjectBadLuckCount";
+        field cosmetic_world_object_cooldown: f32 = c"cosmeticWorldObjectCooldown";
         static instance: RunManager = c"instance";
         method change_level = (c"ChangeLevel", ANY);
         method set_run_level = (c"SetRunLevel", Params(0));
@@ -399,6 +400,7 @@ mono_class! {
     pub(crate) struct ValuableDirector in valuable_director = (ASM, c"", c"ValuableDirector") {
         field valuable_list: ObjPtr = c"valuableList";
         field cosmetic_world_object_setups: ObjPtr = c"cosmeticWorldObjectSetups";
+        field cosmetic_world_objects_level_loop: i32 = c"cosmeticWorldObjectsLevelLoop";
         field cosmetic_world_objects_level_loops_max: i32 = c"cosmeticWorldObjectsLevelLoopsMax";
         field cosmetic_world_object_debug: i32 = c"cosmeticWorldObjectDebug";
         static instance: ValuableDirector = c"instance";
@@ -483,6 +485,7 @@ mono_class! {
         field extraction_point_current: ExtractionPoint = c"extractionPointCurrent";
         field extraction_point_list: ObjPtr = c"extractionPointList";
         field cosmetic_world_objects: ObjPtr = c"cosmeticWorldObjects";
+        field cosmetic_world_objects_extracted: ObjPtr = c"cosmeticWorldObjectsExtracted";
         static instance: RoundDirector = c"instance";
     }
 }
