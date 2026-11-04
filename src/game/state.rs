@@ -102,6 +102,14 @@ impl HealthPackKind {
 /// Cosmetic box rarities, by index in `ValuableDirector.cosmeticWorldObjectSetups`.
 pub(crate) const COSMETIC_RARITIES: usize = 4;
 
+/// ESP colors of cosmetic boxes by rarity: common, uncommon, rare, ultra rare.
+pub(crate) const COSMETIC_RARITY_COLORS: [[f32; 4]; COSMETIC_RARITIES] = [
+    [0.75, 0.75, 0.75, 1.0],
+    [0.30, 0.91, 0.30, 1.0],
+    [0.30, 0.61, 1.0, 1.0],
+    [0.77, 0.30, 1.0, 1.0],
+];
+
 /// Most cosmetic tokens one [`Command::AddCosmeticTokens`] adds.
 pub(crate) const MAX_TOKENS_PER_ADD: u32 = 50;
 
@@ -330,9 +338,16 @@ pub(crate) enum EspMarker {
         pos: [f32; 2],
     },
     CosmeticBox {
+        /// Label anchor: the box position.
         pos: [f32; 2],
+        /// Screen box, present when a box or a bar is enabled and the box is on screen.
+        rect: Option<ScreenRect>,
+        parts: MarkerParts,
+        /// Rarity index; unknown values are drawn as common.
         rarity: i32,
         distance: f32,
+        /// `(current, max)` health of the box, which breaks when it reaches zero.
+        health: Option<(i32, i32)>,
     },
 }
 

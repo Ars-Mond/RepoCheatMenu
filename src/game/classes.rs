@@ -463,6 +463,16 @@ mono_class! {
     /// `CosmeticWorldObject`: a cosmetic box in the level.
     pub(crate) struct CosmeticWorldObject in cosmetic_world_object = (ASM, c"", c"CosmeticWorldObject") {
         field rarity: i32 = c"rarity";
+        field phys_grab_object: PhysGrabObject = c"physGrabObject";
+        field not_valuable_object: NotValuableObject = c"notValuableObject";
+    }
+}
+
+mono_class! {
+    /// `NotValuableObject`: a breakable object without a price, such as a cosmetic box.
+    pub(crate) struct NotValuableObject in not_valuable_object = (ASM, c"", c"NotValuableObject") {
+        field health_current: i32 = c"healthCurrent";
+        field health_max: i32 = c"healthMax";
     }
 }
 
@@ -628,6 +638,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         ExtractionPoint::resolve(),
         ExtractionState::resolve(),
         CosmeticWorldObject::resolve(),
+        NotValuableObject::resolve(),
         RoundDirector::resolve(),
         TruckSafetySpawnPoint::resolve(),
         PlayerDeathHead::resolve(),

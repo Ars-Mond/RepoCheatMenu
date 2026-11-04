@@ -143,7 +143,7 @@ pub(super) const TEXTS: Translation = Translation {
     box_spawn_at_least_one: "At least one per level",
     box_spawn_all_rarities: "One of each rarity",
     box_spawn_hint: "Applied when a level is generated, so choose it before entering the level. Host only",
-    cosmetic_boxes_esp: "Cosmetic boxes ESP",
+    box_esp_hint: "Cosmetic boxes are colored by rarity: common grey, uncommon green, rare blue, ultra rare purple. The bar shows how much damage a box can still take",
     teleport_farthest_box: "Teleport farthest box",
     cosmetic_box: "Cosmetic box",
     rarity_common: "Common",
@@ -198,6 +198,7 @@ pub(super) const TEXTS: Translation = Translation {
     color_extraction_active: "Active extraction point",
     color_extraction_inactive: "Inactive extraction point",
     color_truck: "Truck",
+    color_boxes: "Cosmetic boxes",
     label_size: "Text size",
     reset_colors: "Reset colors",
 

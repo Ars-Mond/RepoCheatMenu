@@ -143,7 +143,7 @@ pub(super) const TEXTS: Translation = Translation {
     box_spawn_at_least_one: "Vähintään yksi per taso",
     box_spawn_all_rarities: "Yksi jokaista harvinaisuutta",
     box_spawn_hint: "Vaikuttaa tason luonnissa, joten valitse ennen tasolle menoa. Vain isännälle",
-    cosmetic_boxes_esp: "Kosmetiikkalaatikoiden ESP",
+    box_esp_hint: "Laatikot väritetään harvinaisuuden mukaan: tavallinen harmaa, epätavallinen vihreä, harvinainen sininen, erittäin harvinainen violetti. Palkki näyttää, kuinka paljon vahinkoa laatikko vielä kestää",
     teleport_farthest_box: "Teleporttaa kaukaisin laatikko",
     cosmetic_box: "Kosmetiikkalaatikko",
     rarity_common: "Tavallinen",
@@ -198,6 +198,7 @@ pub(super) const TEXTS: Translation = Translation {
     color_extraction_active: "Aktiivinen poistumispiste",
     color_extraction_inactive: "Ei-aktiivinen poistumispiste",
     color_truck: "Kuorma-auto",
+    color_boxes: "Kosmetiikkalaatikot",
     label_size: "Tekstin koko",
     reset_colors: "Palauta värit",
 

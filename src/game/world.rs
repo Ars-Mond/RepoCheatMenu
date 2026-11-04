@@ -20,9 +20,10 @@ use super::classes::{
     read_static, write,
 };
 use super::state::{
-    self, BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, CosmeticsView,
-    EspFrame, EspMarker, FreecamView, GameView, HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD,
-    MarkerParts, ObjectId, PlayerInfo, ScreenRect, UpgradeKind, UsableItem,
+    self, BackupResult, COSMETIC_RARITIES, COSMETIC_RARITY_COLORS, Command, CosmeticInfo,
+    CosmeticStage, CosmeticsView, EspFrame, EspMarker, FreecamView, GameView, HealthPackKind,
+    LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts, ObjectId, PlayerInfo, ScreenRect, UpgradeKind,
+    UsableItem,
 };
 use super::unity::{
     self, Application, Behaviour, Bounds, CallError, CallResult, Camera, Collider, Color,
@@ -610,7 +611,7 @@ fn esp_enabled(cheat: &CheatSettings) -> bool {
         || cheat.valuables.esp_mode.markers()
         || cheat.extraction.esp
         || cheat.truck.esp
-        || cheat.cosmetics.boxes_esp
+        || cheat.cosmetics.esp_mode.markers()
 }
 
 fn execute(command: &Command, host: bool) -> CallResult<()> {
@@ -2008,8 +2009,8 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
     if cheat.players.esp_mode.markers() {
         collect_players(&projector, cheat.players.esp_mode.into(), &mut markers)?;
     }
-    if cheat.cosmetics.boxes_esp {
-        collect_cosmetic_boxes(&projector, &mut markers)?;
+    if cheat.cosmetics.esp_mode.markers() {
+        collect_cosmetic_boxes(&projector, cheat.cosmetics.esp_mode.into(), &mut markers)?;
     }
 
     markers.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -2291,6 +2292,7 @@ fn collect_truck(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> Call
 
 fn collect_cosmetic_boxes(
     projector: &Projector,
+    parts: MarkerParts,
     out: &mut Vec<(f32, EspMarker)>,
 ) -> CallResult<()> {
     // SAFETY: the static field address was resolved at startup.
@@ -2302,27 +2304,63 @@ fn collect_cosmetic_boxes(
         let Some(item) = item.non_null() else {
             continue;
         };
-        let marker = (|| {
-            let world = Component::transform_of(item.0)?.position()?;
-            let distance = projector.camera_pos.distance(world);
-            if distance < 1.0 {
-                return Ok(None);
-            }
-            Ok(projector.point(world)?.map(|pos| {
-                (
-                    distance,
-                    EspMarker::CosmeticBox {
-                        pos,
-                        // SAFETY: `item` is live.
-                        rarity: unsafe { read(item.rarity()) },
-                        distance,
-                    },
-                )
-            }))
-        })();
-        keep_marker("ESP cosmetic box", marker, out);
+        keep_marker(
+            "ESP cosmetic box",
+            cosmetic_box_marker(projector, item, parts),
+            out,
+        );
     }
     Ok(())
+}
+
+/// Builds the marker of one cosmetic box: a label at its position, and a screen box from its grab bounds when a box or bar is shown.
+fn cosmetic_box_marker(
+    projector: &Projector,
+    item: CosmeticWorldObject,
+    parts: MarkerParts,
+) -> CallResult<Option<(f32, EspMarker)>> {
+    let world = Component::transform_of(item.0)?.position()?;
+    let distance = projector.camera_pos.distance(world);
+    if distance < 1.0 {
+        return Ok(None);
+    }
+    // SAFETY: `item` is live; the grab object and health fields hold null or live objects.
+    let (rarity, grab, health) = unsafe {
+        (
+            read(item.rarity()),
+            read(item.phys_grab_object()).non_null(),
+            read(item.not_valuable_object()).non_null(),
+        )
+    };
+    let rect = match grab.filter(|_| parts.boxed || parts.bar) {
+        // SAFETY: `grab` is live.
+        Some(grab) => projector.rect(&unsafe {
+            Bounds::from_size(read(grab.center_point()), read(grab.bounding_box()))
+        })?,
+        None => None,
+    };
+    let pos = projector.point(world)?;
+    // As for valuables: a box or bar is shown while it overlaps the screen, a label alone needs its anchor on screen.
+    let Some(pos) = pos
+        .or_else(|| rect.map(|r| [(r.min[0] + r.max[0]) / 2.0, r.min[1]]))
+        .filter(|_| rect.is_some() || parts.text && pos.is_some())
+    else {
+        return Ok(None);
+    };
+    // SAFETY: `health` is live.
+    let health =
+        health.map(|health| unsafe { (read(health.health_current()), read(health.health_max())) });
+    Ok(Some((
+        distance,
+        EspMarker::CosmeticBox {
+            pos,
+            rect,
+            parts,
+            rarity,
+            distance,
+            health,
+        },
+    )))
 }
 
 fn collect_players(
@@ -2463,9 +2501,12 @@ struct Chams {
     players: Material,
     heads: Material,
     valuables: Material,
+    /// Cosmetic boxes, one material per rarity in [`COSMETIC_RARITY_COLORS`].
+    boxes: [Material; COSMETIC_RARITIES],
 }
 
-static CHAMS: OnceLock<Option<[usize; 5]>> = OnceLock::new();
+/// Object ids of the [`Chams`] resources: the buffer, then the materials in field order.
+static CHAMS: OnceLock<Option<[usize; 5 + COSMETIC_RARITIES]>> = OnceLock::new();
 /// Camera that the command buffer was attached to.
 static CHAMS_CAMERA: AtomicUsize = AtomicUsize::new(0);
 
@@ -2482,28 +2523,48 @@ const DEAD_HEAD_COLOR: [f32; 4] = [84.0 / 255.0, 84.0 / 255.0, 84.0 / 255.0, 1.0
 
 fn chams() -> Option<Chams> {
     let ids = CHAMS.get_or_init(|| match create_chams() {
-        Ok(chams) => Some(
-            [
-                chams.buffer.0,
-                chams.enemies.0,
-                chams.players.0,
-                chams.heads.0,
-                chams.valuables.0,
-            ]
-            .map(|object| object as usize),
-        ),
+        Ok(chams) => {
+            let [common, uncommon, rare, ultra] = chams.boxes;
+            Some(
+                [
+                    chams.buffer.0,
+                    chams.enemies.0,
+                    chams.players.0,
+                    chams.heads.0,
+                    chams.valuables.0,
+                    common.0,
+                    uncommon.0,
+                    rare.0,
+                    ultra.0,
+                ]
+                .map(|object| object as usize),
+            )
+        }
         Err(error) => {
             report("x-ray setup", error);
             None
         }
     });
-    ids.map(|[buffer, enemies, players, heads, valuables]| Chams {
-        buffer: CommandBuffer(buffer as ObjPtr),
-        enemies: Material(enemies as ObjPtr),
-        players: Material(players as ObjPtr),
-        heads: Material(heads as ObjPtr),
-        valuables: Material(valuables as ObjPtr),
-    })
+    ids.map(
+        |[
+            buffer,
+            enemies,
+            players,
+            heads,
+            valuables,
+            common,
+            uncommon,
+            rare,
+            ultra,
+        ]| Chams {
+            buffer: CommandBuffer(buffer as ObjPtr),
+            enemies: Material(enemies as ObjPtr),
+            players: Material(players as ObjPtr),
+            heads: Material(heads as ObjPtr),
+            valuables: Material(valuables as ObjPtr),
+            boxes: [common, uncommon, rare, ultra].map(|id| Material(id as ObjPtr)),
+        },
+    )
 }
 
 fn create_chams() -> CallResult<Chams> {
@@ -2524,8 +2585,13 @@ fn create_chams() -> CallResult<Chams> {
         players: material()?,
         heads: material()?,
         valuables: material()?,
+        boxes: [material()?, material()?, material()?, material()?],
     };
     chams.heads.set_main_color(Color::from(DEAD_HEAD_COLOR))?;
+    // Rarity colors are fixed, so the box materials are colored once.
+    for (material, color) in chams.boxes.iter().zip(COSMETIC_RARITY_COLORS) {
+        material.set_main_color(Color::from(color))?;
+    }
     Ok(chams)
 }
 
@@ -2535,7 +2601,8 @@ pub(crate) fn on_pre_render(camera: Camera) {
     let enemies = cheat.enemies.esp_mode.xray();
     let players = cheat.players.esp_mode.xray();
     let valuables = cheat.valuables.esp_mode.xray();
-    let wanted = enemies || players || valuables;
+    let boxes = cheat.cosmetics.esp_mode.xray();
+    let wanted = enemies || players || valuables || boxes;
     // Resources are created lazily, the first time highlighting is wanted.
     if !wanted && CHAMS.get().is_none() {
         return;
@@ -2577,6 +2644,9 @@ pub(crate) fn on_pre_render(camera: Camera) {
         if players {
             chams.players.set_main_color(Color::from(colors.players))?;
             draw_player_chams(&chams)?;
+        }
+        if boxes {
+            draw_box_chams(&chams)?;
         }
         Ok(())
     })();
@@ -2631,6 +2701,31 @@ fn draw_valuable_chams(chams: &Chams, camera_pos: Vector3, max_distance: f32) ->
         })();
         if let Err(error) = result {
             report("x-ray valuable", error);
+        }
+    }
+    Ok(())
+}
+
+/// Records every visible renderer of each cosmetic box with the material of its rarity; unknown rarities use the common one.
+fn draw_box_chams(chams: &Chams) -> CallResult<()> {
+    // SAFETY: the static field address was resolved at startup.
+    let Some(director) = (unsafe { read_static(RoundDirector::instance()) }).non_null() else {
+        return Ok(());
+    };
+    let types = [
+        MeshRenderer::type_object(),
+        SkinnedMeshRenderer::type_object(),
+    ];
+    // SAFETY: `director` is live; the list holds CosmeticWorldObject components.
+    for item in unsafe { list::<CosmeticWorldObject>(read(director.cosmetic_world_objects())) } {
+        let Some(item) = item.non_null() else {
+            continue;
+        };
+        // SAFETY: `item` is live.
+        let rarity = usize::try_from(unsafe { read(item.rarity()) }).unwrap_or(0);
+        let material = chams.boxes.get(rarity).copied().unwrap_or(chams.boxes[0]);
+        if let Err(error) = draw_renderers(chams, item.0, &types, false, material) {
+            report("x-ray cosmetic box", error);
         }
     }
     Ok(())

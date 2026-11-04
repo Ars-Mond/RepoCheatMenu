@@ -143,7 +143,7 @@ pub(super) const TEXTS: Translation = Translation {
     box_spawn_at_least_one: "Бар једна по нивоу",
     box_spawn_all_rarities: "По једна од сваке реткости",
     box_spawn_hint: "Примењује се при генерисању нивоа, па изабери пре уласка у ниво. Само за домаћина",
-    cosmetic_boxes_esp: "ESP козметичких кутија",
+    box_esp_hint: "Кутије су обојене по реткости: обична сива, необична зелена, ретка плава, веома ретка љубичаста. Трака показује колико штете кутија још може да издржи",
     teleport_farthest_box: "Телепортуј најдаљу кутију",
     cosmetic_box: "Козметичка кутија",
     rarity_common: "Обична",
@@ -198,6 +198,7 @@ pub(super) const TEXTS: Translation = Translation {
     color_extraction_active: "Активна тачка екстракције",
     color_extraction_inactive: "Неактивна тачка екстракције",
     color_truck: "Камион",
+    color_boxes: "Кутије козметике",
     label_size: "Величина текста",
     reset_colors: "Ресетуј боје",
 

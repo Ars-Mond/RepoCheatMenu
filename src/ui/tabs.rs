@@ -1102,8 +1102,8 @@ fn cosmetic_boxes(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         }
     }
     ctx.tooltip(Text::BoxSpawnHint);
-    ui.checkbox(ctx.t(Text::CosmeticBoxesEsp), &mut cosmetics.boxes_esp);
-    ctx.tooltip(Text::DisplayThroughWalls);
+    ctx.esp_mode("###box_esp", &mut cosmetics.esp_mode);
+    ctx.tooltip(Text::BoxEspHint);
     ctx.cheat.cosmetics = cosmetics;
     if ctx.wide_button(ctx.t(Text::TeleportFarthestBox), ctx.host_in_game()) {
         push_command(Command::TeleportFarthestBox);
@@ -1354,6 +1354,21 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
                 .build(size);
                 ui.unindent();
             }
+        }
+        // Cosmetic boxes are colored by rarity, so they only have a text size.
+        ui.text(ctx.t(Text::ColorBoxes));
+        ctx.tooltip(Text::BoxEspHint);
+        {
+            let _id = ui.push_id("box_text_size");
+            ui.indent();
+            ui.slider_config(
+                ctx.t(Text::LabelSize),
+                *ESP_TEXT_SIZE_RANGE.start(),
+                *ESP_TEXT_SIZE_RANGE.end(),
+            )
+            .display_format("%.0f px")
+            .build(&mut sizes.boxes);
+            ui.unindent();
         }
         if ctx.wide_button(ctx.t(Text::ResetColors), true) {
             *colors = EspColors::DEFAULT;

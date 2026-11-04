@@ -143,7 +143,7 @@ pub(super) const TEXTS: Translation = Translation {
     box_spawn_at_least_one: "Saltem una per gradum",
     box_spawn_all_rarities: "Una cuiusque raritatis",
     box_spawn_hint: "Valet cum gradus generatur, ergo ante ingressum elige. Hospiti tantum",
-    cosmetic_boxes_esp: "ESP capsarum ornatus",
+    box_esp_hint: "Arcae colore raritatis pinguntur: vulgaris cana, rarior viridis, rara caerulea, rarissima purpurea. Virga ostendit quantum damni arca adhuc ferat",
     teleport_farthest_box: "Capsam remotissimam transferre",
     cosmetic_box: "Capsa ornatus",
     rarity_common: "Communis",
@@ -198,6 +198,7 @@ pub(super) const TEXTS: Translation = Translation {
     color_extraction_active: "Locus extractionis activus",
     color_extraction_inactive: "Locus extractionis inactivus",
     color_truck: "Plaustrum",
+    color_boxes: "Arcae ornatus",
     label_size: "Magnitudo textus",
     reset_colors: "Colores restituere",
 

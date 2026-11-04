@@ -342,11 +342,13 @@ mod tests {
 
     #[test]
     fn profiles_with_old_esp_flags_still_load() {
-        let old = "[enemies]\nesp = true\nno_grab_max_time = true\n\n[players]\nesp = true\nchams = true\n\n[valuables]\nesp = true\nchams = true\nesp_distance = 80\n";
+        let old = "[enemies]\nesp = true\nno_grab_max_time = true\n\n[players]\nesp = true\nchams = true\n\n[valuables]\nesp = true\nchams = true\nesp_distance = 80\n\n[cosmetics]\nboxes_esp = true\nremove_limit = true\n";
         let profile = parse_profile(old).expect("old boolean ESP keys are ignored");
         assert!(profile.enemies.no_grab_max_time);
         assert_eq!(profile.valuables.esp_distance, 80);
         assert_eq!(profile.players.esp_mode, crate::settings::EspMode::Off);
+        assert!(profile.cosmetics.remove_limit);
+        assert_eq!(profile.cosmetics.esp_mode, crate::settings::EspMode::Off);
     }
 
     #[test]

@@ -143,7 +143,7 @@ pub(super) const TEXTS: Translation = Translation {
     box_spawn_at_least_one: "Pelo menos uma por fase",
     box_spawn_all_rarities: "Uma de cada raridade",
     box_spawn_hint: "Aplicado quando a fase é gerada, então escolha antes de entrar. Apenas para o host",
-    cosmetic_boxes_esp: "ESP de caixas cosméticas",
+    box_esp_hint: "As caixas são coloridas pela raridade: comum cinza, incomum verde, rara azul, ultrarrara roxa. A barra mostra quanto dano a caixa ainda aguenta",
     teleport_farthest_box: "Teleportar caixa mais distante",
     cosmetic_box: "Caixa cosmética",
     rarity_common: "Comum",
@@ -198,6 +198,7 @@ pub(super) const TEXTS: Translation = Translation {
     color_extraction_active: "Ponto de extração ativo",
     color_extraction_inactive: "Ponto de extração inativo",
     color_truck: "Caminhão",
+    color_boxes: "Caixas de cosméticos",
     label_size: "Tamanho do texto",
     reset_colors: "Redefinir cores",
 

@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use hudhook::imgui::{DrawListMut, ImColor32, TextureId, Ui, sys};
 
-use crate::game::state::{EspFrame, EspMarker, MarkerParts, ScreenRect};
+use crate::game::state::{
+    COSMETIC_RARITIES, COSMETIC_RARITY_COLORS, EspFrame, EspMarker, MarkerParts, ScreenRect,
+};
 use crate::settings::{EspColors, EspTextSizes};
 
 /// Rasterized size of the ESP font; labels are drawn at this size or smaller.
@@ -21,15 +23,8 @@ const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const GREY: [f32; 4] = [0.33, 0.33, 0.33, 1.0];
 /// Horizontal distance from the right edge of a marker box to its health or durability bar.
 const BAR_GAP: f32 = 6.0;
-/// Label size of cosmetic boxes, which have no setting of their own.
-const COSMETIC_TEXT_SIZE: f32 = 13.0;
-/// Cosmetic box colors and labels by rarity.
-const RARITIES: [([f32; 4], &str); 4] = [
-    ([0.75, 0.75, 0.75, 1.0], "Common"),
-    ([0.30, 0.91, 0.30, 1.0], "Uncommon"),
-    ([0.30, 0.61, 1.0, 1.0], "Rare"),
-    ([0.77, 0.30, 1.0, 1.0], "Ultra rare"),
-];
+/// Cosmetic box labels by rarity; their colors are [`COSMETIC_RARITY_COLORS`].
+const RARITY_NAMES: [&str; COSMETIC_RARITIES] = ["Common", "Uncommon", "Rare", "Ultra rare"];
 
 /// Color of an active extraction point that "freeze extraction" keeps from completing.
 const FROZEN_EXTRACTION: [f32; 4] = [1.0, 0.85, 0.0, 1.0];
@@ -271,23 +266,45 @@ impl Painter<'_> {
             }
             EspMarker::CosmeticBox {
                 pos,
+                rect,
+                parts,
                 rarity,
                 distance,
+                health,
             } => {
-                let (color, name) = usize::try_from(*rarity)
+                // Unknown rarities are drawn as common.
+                let index = usize::try_from(*rarity)
                     .ok()
-                    .and_then(|r| RARITIES.get(r))
-                    .copied()
-                    .unwrap_or(RARITIES[0]);
-                let label = format!("{name} | {distance:.0}m");
-                self.label(
-                    self.point(*pos),
-                    &label,
-                    color,
-                    COSMETIC_TEXT_SIZE,
-                    Align::Center,
-                    VAlign::Above,
-                );
+                    .filter(|&r| r < COSMETIC_RARITIES)
+                    .unwrap_or(0);
+                let color = COSMETIC_RARITY_COLORS.get(index).copied().unwrap_or(WHITE);
+                let name = RARITY_NAMES.get(index).copied().unwrap_or_default();
+                let screen_rect = rect.map(|rect| self.rect(rect));
+                if let (Some((min, max)), Some((current, max_health))) =
+                    (screen_rect.filter(|_| parts.bar), health)
+                {
+                    // Health values are small integers, so the conversions are exact.
+                    self.bar(min, max, fill_ratio(*current as f32, *max_health as f32));
+                }
+                let anchor = match screen_rect.filter(|_| parts.boxed) {
+                    Some((min, max)) => {
+                        self.list.add_rect(min, max, BLACK).thickness(3.0).build();
+                        self.list.add_rect(min, max, color).thickness(1.0).build();
+                        [(min[0] + max[0]) / 2.0, min[1] - 2.0]
+                    }
+                    None => self.point(*pos),
+                };
+                if parts.text {
+                    let label = format!("{name} | {distance:.0}m");
+                    self.label(
+                        anchor,
+                        &label,
+                        color,
+                        sizes.boxes,
+                        Align::Center,
+                        VAlign::Above,
+                    );
+                }
             }
         }
     }

@@ -143,7 +143,7 @@ pub(super) const TEXTS: Translation = Translation {
     box_spawn_at_least_one: "Минимум одна за уровень",
     box_spawn_all_rarities: "По одной каждой редкости",
     box_spawn_hint: "Применяется при генерации уровня, поэтому выбирайте до входа в уровень. Только для хоста",
-    cosmetic_boxes_esp: "Подсветка коробок",
+    box_esp_hint: "Коробки окрашены по редкости: обычная серая, необычная зелёная, редкая синяя, очень редкая фиолетовая. Полоска показывает, сколько урона коробка ещё выдержит",
     teleport_farthest_box: "Телепортировать дальнюю коробку",
     cosmetic_box: "Коробка косметики",
     rarity_common: "Обычная",
@@ -198,6 +198,7 @@ pub(super) const TEXTS: Translation = Translation {
     color_extraction_active: "Активная точка сдачи",
     color_extraction_inactive: "Неактивная точка сдачи",
     color_truck: "Грузовик",
+    color_boxes: "Коробки косметики",
     label_size: "Размер текста",
     reset_colors: "Сбросить цвета",
 

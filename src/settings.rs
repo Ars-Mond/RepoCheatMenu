@@ -316,8 +316,9 @@ settings_table! {
 settings_table! {
     /// `[cosmetics]` table of a profile.
     CosmeticSettings {
-        boxes_esp: bool = false,
-        /// Removes the per-level limit of cosmetic boxes; must be enabled before entering a level.
+        /// How cosmetic boxes are shown through walls; colored by rarity.
+        esp_mode: EspMode = EspMode::Off,
+        /// Gives every level the most box spawn attempts; must be enabled before entering a level.
         remove_limit: bool = false,
         /// How cosmetic boxes spawn in a level; applied when the level is generated, host only.
         box_spawn: BoxSpawn = BoxSpawn::Normal,
@@ -463,6 +464,8 @@ settings_table! {
         enemies: f32 = 14.0,
         players: f32 = 14.0,
         valuables: f32 = 13.0,
+        /// Cosmetic boxes.
+        boxes: f32 = 13.0,
     }
 }
 
@@ -475,6 +478,7 @@ impl EspTextSizes {
             (&mut self.enemies, defaults.enemies),
             (&mut self.players, defaults.players),
             (&mut self.valuables, defaults.valuables),
+            (&mut self.boxes, defaults.boxes),
         ] {
             *size = if size.is_finite() {
                 size.clamp(*ESP_TEXT_SIZE_RANGE.start(), *ESP_TEXT_SIZE_RANGE.end())

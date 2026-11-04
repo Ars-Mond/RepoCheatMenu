@@ -92,7 +92,7 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
   - Players: ESP mode, tumble / kill / revive the selected player (host), switch voice chat between alive and dead
 - **Vision**: better vision, third person, field of view, the game's free camera with optional smoothing and a hotkey, flashlight intensity and angle, flashlight while crouching, full dead head battery
 - **Valuables**: ESP mode within a distance, no damage (host), set all prices to zero or maximum (host), extraction points ESP (the active point turns yellow while frozen), freeze extraction with an optional hotkey (host), activate the next extraction point, spawn a valuable with a starting price (host)
-- **Items**: full weapon battery (host), laser sight, cosmetic boxes (maximum spawn attempts from the first level, guaranteed spawn: at least one per level or one of each rarity (host), ESP, teleport the farthest box (host), spawn a box (host)), spawn items (host)
+- **Items**: full weapon battery (host), laser sight, cosmetic boxes (maximum spawn attempts from the first level, guaranteed spawn: at least one per level or one of each rarity (host), ESP mode colored by rarity, teleport the farthest box (host), spawn a box (host)), spawn items (host)
 - **Level**: change the completed levels count (host), skip to the next level (host), reveal the map (removes the cover from unexplored rooms), map filter (host)
 - **Miscellaneous**: truck ESP, teleport to truck, set currency (host)
 - **Cosmetics**: catalog of every cosmetic with search and rarity filters, unlock several cosmetics at once (selected with Ctrl / Shift), add or remove cosmetic tokens of any rarity, back up the cosmetics save file and restore a backup, open the backups folder, unlock or reset the collection
@@ -102,7 +102,7 @@ Differences from the original:
 
 - The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and the JetBrains Mono font embedded in the DLL (`resources/fonts`), ESP icons are simple shapes.
 - X-ray highlighting uses Unity's built-in `Hidden/Internal-Colored` shader, tinted with the ESP color of each group, instead of the shader from the original asset bundle; enemies can be highlighted too.
-- ESP of enemies, players and valuables has one mode selector: off, text, box, text + box, x-ray, text + x-ray. Box and x-ray modes add a vertical bar on the right with health (enemies, players) or durability (valuables).
+- ESP of enemies, players, valuables and cosmetic boxes has one mode selector: off, text, box, text + box, x-ray, text + x-ray. Box and x-ray modes add a vertical bar on the right with health (enemies, players) or durability (valuables, cosmetic boxes).
 - The map filter overrides the game's level choice only while at least one map is banned.
 - "Enemies ignore me" uses the game's tester no-aggro list (`EnemyDirector.debugNoVision`) instead of the original disabled option; enemies still react to noise.
 

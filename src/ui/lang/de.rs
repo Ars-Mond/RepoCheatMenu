@@ -143,7 +143,7 @@ pub(super) const TEXTS: Translation = Translation {
     box_spawn_at_least_one: "Mindestens eine pro Level",
     box_spawn_all_rarities: "Eine je Seltenheit",
     box_spawn_hint: "Gilt beim Erzeugen eines Levels, also vor dem Betreten wählen. Nur für den Host",
-    cosmetic_boxes_esp: "Kosmetikboxen-ESP",
+    box_esp_hint: "Kisten sind nach Seltenheit gefärbt: gewöhnlich grau, ungewöhnlich grün, selten blau, sehr selten lila. Der Balken zeigt, wie viel Schaden eine Kiste noch aushält",
     teleport_farthest_box: "Fernste Box teleportieren",
     cosmetic_box: "Kosmetikbox",
     rarity_common: "Gewöhnlich",
@@ -198,6 +198,7 @@ pub(super) const TEXTS: Translation = Translation {
     color_extraction_active: "Aktiver Extraktionspunkt",
     color_extraction_inactive: "Inaktiver Extraktionspunkt",
     color_truck: "Truck",
+    color_boxes: "Kosmetikkisten",
     label_size: "Textgröße",
     reset_colors: "Farben zurücksetzen",
 

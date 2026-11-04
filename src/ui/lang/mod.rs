@@ -199,7 +199,7 @@ texts! {
     BoxSpawnAtLeastOne => box_spawn_at_least_one,
     BoxSpawnAllRarities => box_spawn_all_rarities,
     BoxSpawnHint => box_spawn_hint,
-    CosmeticBoxesEsp => cosmetic_boxes_esp,
+    BoxEspHint => box_esp_hint,
     TeleportFarthestBox => teleport_farthest_box,
     CosmeticBox => cosmetic_box,
     RarityCommon => rarity_common,
@@ -254,6 +254,7 @@ texts! {
     ColorExtractionActive => color_extraction_active,
     ColorExtractionInactive => color_extraction_inactive,
     ColorTruck => color_truck,
+    ColorBoxes => color_boxes,
     LabelSize => label_size,
     ResetColors => reset_colors,
 
