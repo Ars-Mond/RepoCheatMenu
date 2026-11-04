@@ -100,7 +100,7 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
 
 Differences from the original:
 
-- The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and the JetBrains Mono font embedded in the DLL (`resources/fonts`), ESP icons are simple shapes.
+- The design and resources (custom GUI, icons, images, Nunito Sans font) were not ported: the menu uses standard ImGui widgets and the JetBrains Mono font embedded in the DLL (`resources/fonts/jetbrains_mono`), ESP icons are simple shapes.
 - X-ray highlighting uses Unity's built-in `Hidden/Internal-Colored` shader, tinted with the ESP color of each group, instead of the shader from the original asset bundle; enemies can be highlighted too.
 - ESP of enemies, players, valuables and cosmetic boxes has one mode selector: off, text, box, text + box, x-ray, text + x-ray. Box and x-ray modes add a vertical bar on the right with health (enemies, players) or durability (valuables, cosmetic boxes).
 - The map filter overrides the game's level choice only while at least one map is banned.

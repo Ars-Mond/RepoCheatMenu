@@ -30,7 +30,7 @@ const FONT_SIZE: f32 = 16.0;
 /// JetBrains Mono Regular, embedded so the menu does not depend on fonts installed on the player's system. It covers Latin and Cyrillic.
 const FONT_DATA: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/resources/fonts/JetBrainsMono-Regular.ttf"
+    "/resources/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf"
 ));
 /// How long a profile operation result stays on screen.
 const STATUS_DURATION: Duration = Duration::from_secs(3);
