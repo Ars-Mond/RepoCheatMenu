@@ -199,6 +199,16 @@ impl CosmeticsView {
     }
 }
 
+/// State of the game's free camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FreecamView {
+    pub(crate) enabled: bool,
+    /// Movement and look smoothing.
+    pub(crate) smoothing: bool,
+    /// Flight speed in meters per second, changed in game with the scroll wheel.
+    pub(crate) speed: f32,
+}
+
 /// A usable item lying in the level (upgrade or medkit).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsableItem<K> {
@@ -248,6 +258,8 @@ pub(crate) struct GameView {
     /// Whether an extraction point is currently active, while a round is running.
     pub(crate) extraction_active: Option<bool>,
     pub(crate) truck_available: bool,
+    /// The game's free camera, while its command handler exists.
+    pub(crate) freecam: Option<FreecamView>,
     /// The cosmetics collection, once `MetaManager` has loaded it.
     pub(crate) cosmetics: Option<CosmeticsView>,
 }
@@ -361,6 +373,10 @@ pub(crate) enum Command {
     TeleportToTruck,
     /// Removes the cover of unexplored rooms from the local map.
     RevealMap,
+    /// Switches the game's free camera.
+    SetFreecam(bool),
+    /// Switches the free camera's movement smoothing.
+    SetFreecamSmoothing(bool),
     UnlockAllCosmetics,
     /// Unlocks the cosmetics with these indices in `MetaManager.cosmeticAssets`; already unlocked ones are skipped.
     UnlockCosmetics(Vec<usize>),

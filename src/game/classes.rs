@@ -549,6 +549,19 @@ mono_class! {
     }
 }
 
+mono_class! {
+    /// `DebugCommandHandler`: the chat command handler, which also runs the developers' free camera in its `Update`.
+    pub(crate) struct DebugCommandHandler in debug_command_handler = (ASM, c"", c"DebugCommandHandler") {
+        field debug_free_cam: MonoBool = c"debugFreeCam";
+        field freecam_position: Vector3 = c"freecamPosition";
+        field freecam_smoothed_position: Vector3 = c"freecamSmoothedPosition";
+        field freecam_velocity: Vector3 = c"freecamVelocity";
+        field freecam_speed: f32 = c"freecamSpeed";
+        field freecam_smoothing: MonoBool = c"freecamSmoothing";
+        static instance: DebugCommandHandler = c"instance";
+    }
+}
+
 /// Resolves every binding declared in this module.
 ///
 /// Must run on a thread attached to the runtime, because static field lookup may execute class constructors.
@@ -610,6 +623,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         MetaManager::resolve(),
         Map::resolve(),
         MapModule::resolve(),
+        DebugCommandHandler::resolve(),
         CosmeticAsset::resolve(),
         CosmeticStatus::resolve(),
         CosmeticTypeAsset::resolve(),

@@ -10,18 +10,19 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use super::binding::call_thunk;
 use super::classes::{
     CosmeticAsset, CosmeticStatus, CosmeticTokenUi, CosmeticTypeAsset, CosmeticWorldObject,
-    CosmeticWorldObjectSetup, Enemy, EnemyDirector, EnemyParent, EnemyRigidbody, EnemySetup,
-    EnemySlowMouth, EnemyState, ExtractionPoint, ExtractionState, GameDirector, GameState, Item,
-    ItemGun, ItemHealthPack, ItemToggle, ItemUpgrade, Level, LevelGenerator, LevelValuables, Map,
-    MapModule, MenuManager, MenuState, MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar,
-    PlayerHealth, PlayerHealthGrab, PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager,
-    RoundDirector, RunManager, SemiFunc, SpectateCamera, StatsManager, TruckSafetySpawnPoint,
-    ValuableDirector, ValuableObject, read, read_static, write,
+    CosmeticWorldObjectSetup, DebugCommandHandler, Enemy, EnemyDirector, EnemyParent,
+    EnemyRigidbody, EnemySetup, EnemySlowMouth, EnemyState, ExtractionPoint, ExtractionState,
+    GameDirector, GameState, Item, ItemGun, ItemHealthPack, ItemToggle, ItemUpgrade, Level,
+    LevelGenerator, LevelValuables, Map, MapModule, MenuManager, MenuState, MetaManager,
+    PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth, PlayerHealthGrab, PlayerTumble,
+    PlayerVoiceChat, PrefabRef, PunManager, RoundDirector, RunManager, SemiFunc, SpectateCamera,
+    StatsManager, TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read, read_static,
+    write,
 };
 use super::state::{
     self, BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, CosmeticsView,
-    EspFrame, EspMarker, GameView, HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts,
-    ObjectId, PlayerInfo, ScreenRect, UpgradeKind, UsableItem,
+    EspFrame, EspMarker, FreecamView, GameView, HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD,
+    MarkerParts, ObjectId, PlayerInfo, ScreenRect, UpgradeKind, UsableItem,
 };
 use super::unity::{
     self, Application, Behaviour, Bounds, CallError, CallResult, Camera, Collider, Color,
@@ -539,6 +540,9 @@ pub(crate) fn on_post_late_update() {
     }
     state::publish_view(build_view());
 
+    if let Err(error) = guard_freecam() {
+        report("freecam", error);
+    }
     if let Err(error) = apply_no_aggro(&cheat) {
         report("no aggro", error);
     }
@@ -746,6 +750,8 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
         }
         Command::TeleportToTruck => teleport_to_truck(),
         Command::RevealMap if in_game() => reveal_map(),
+        Command::SetFreecam(enabled) => set_freecam(enabled),
+        Command::SetFreecamSmoothing(enabled) => set_freecam_smoothing(enabled),
         Command::UnlockAllCosmetics => {
             // SAFETY: the static field address was resolved at startup.
             let meta = MetaManager(require(
@@ -1067,6 +1073,101 @@ fn alive_local_avatar() -> Option<PlayerAvatar> {
     local_avatar().filter(|avatar| !flag(unsafe { read(avatar.dead_set()) }))
 }
 
+/// Level the freecam was switched on in, as an object id; `0` while it is off.
+static FREECAM_LEVEL: AtomicUsize = AtomicUsize::new(0);
+
+/// Returns the chat command handler that runs the freecam, if it exists.
+fn command_handler() -> Option<DebugCommandHandler> {
+    // SAFETY: the static field address was resolved at startup.
+    unsafe { read_static(DebugCommandHandler::instance()) }.non_null()
+}
+
+/// Returns the current level, as an object id; `0` without a run.
+fn current_level() -> ObjectId {
+    // SAFETY: the static field address was resolved at startup; the run manager is live.
+    unsafe { read_static(RunManager::instance()) }
+        .non_null()
+        .map_or(0, |run| unsafe { read(run.level_current()) }.0 as ObjectId)
+}
+
+/// Whether the game's freecam is on.
+fn freecam_active() -> bool {
+    // SAFETY: the handler is live.
+    command_handler().is_some_and(|handler| flag(unsafe { read(handler.debug_free_cam()) }))
+}
+
+/// Switches the game's freecam, the developers' `/freecam` command.
+///
+/// The game moves it in `DebugCommandHandler.Update`: movement keys fly, jump and crouch go up and down, sprint doubles the speed, the scroll wheel changes the speed and the map key teleports the player to the camera.
+/// Switching on starts at the current camera position, as the command does.
+fn set_freecam(enabled: bool) -> CallResult<()> {
+    let handler = DebugCommandHandler(require(
+        command_handler().map_or(std::ptr::null_mut(), |h| h.0),
+        "DebugCommandHandler",
+    )?);
+    if enabled {
+        let camera = SemiFunc::camera()?
+            .non_null()
+            .ok_or(CallError::Null("Camera"))?;
+        let position = Component::transform_of(camera.0)?.position()?;
+        // SAFETY: `handler` is live; the fields are plain values.
+        unsafe {
+            write(handler.freecam_position(), position);
+            write(handler.freecam_smoothed_position(), position);
+            write(handler.freecam_velocity(), Vector3::default());
+        }
+        FREECAM_LEVEL.store(current_level(), Ordering::Relaxed);
+    } else {
+        FREECAM_LEVEL.store(0, Ordering::Relaxed);
+    }
+    // SAFETY: `handler` is live.
+    unsafe { write(handler.debug_free_cam(), MonoBool::from(enabled)) };
+    Ok(())
+}
+
+/// Switches the freecam's movement and look smoothing.
+fn set_freecam_smoothing(enabled: bool) -> CallResult<()> {
+    let handler = DebugCommandHandler(require(
+        command_handler().map_or(std::ptr::null_mut(), |h| h.0),
+        "DebugCommandHandler",
+    )?);
+    // SAFETY: `handler` is live; clearing the velocity mirrors the game's `/fcsmooth` command.
+    unsafe {
+        write(handler.freecam_smoothing(), MonoBool::from(enabled));
+        if !enabled {
+            write(handler.freecam_velocity(), Vector3::default());
+        }
+    }
+    Ok(())
+}
+
+/// Switches the freecam off once the level changes: its position belongs to the previous level and would leave the camera in the void.
+fn guard_freecam() -> CallResult<()> {
+    let level = FREECAM_LEVEL.load(Ordering::Relaxed);
+    if level == 0 || !freecam_active() {
+        FREECAM_LEVEL.store(0, Ordering::Relaxed);
+        return Ok(());
+    }
+    if current_level() != level {
+        crate::log_info!("freecam switched off: the level changed");
+        set_freecam(false)?;
+    }
+    Ok(())
+}
+
+/// Freecam state for the menu; `None` while the game has no command handler.
+fn freecam_view() -> Option<FreecamView> {
+    let handler = command_handler()?;
+    // SAFETY: `handler` is live.
+    unsafe {
+        Some(FreecamView {
+            enabled: flag(read(handler.debug_free_cam())),
+            smoothing: flag(read(handler.freecam_smoothing())),
+            speed: read(handler.freecam_speed()),
+        })
+    }
+}
+
 /// Removes the covers of unexplored modules from the local map, as walking into each module would.
 ///
 /// Only the map graphic changes: `RoomVolume.Explored` stays unset, so entering a module still counts as scouting.
@@ -1243,6 +1344,7 @@ fn build_view() -> GameView {
         }
     }
     view.cosmetics = cosmetics_view();
+    view.freecam = freecam_view();
     view
 }
 
@@ -1676,7 +1778,8 @@ fn apply_camera(cheat: &CheatSettings) -> CallResult<()> {
     let spectating = !unsafe { read_static(SpectateCamera::instance()) }
         .0
         .is_null();
-    if cheat.vision.third_person && !spectating {
+    // The freecam places the camera itself, so the third person offset would move it away from where it flies.
+    if cheat.vision.third_person && !spectating && !freecam_active() {
         set_third_person(avatar, camera)?;
         restore.third_person = true;
     }

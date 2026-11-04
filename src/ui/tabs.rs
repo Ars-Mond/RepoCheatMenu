@@ -480,21 +480,48 @@ pub(super) fn entities(menu: &mut Menu, ctx: &mut TabContext<'_>) {
 }
 
 /// "Vision": camera, flashlight and the dead head.
+/// The game's free camera: on/off, smoothing, current speed and the controls.
+///
+/// The checkboxes show the game's state and queue a command on click, since the camera lives in the game rather than in the profile.
+fn freecam(ctx: &TabContext<'_>) {
+    let ui = ctx.ui;
+    let state = ctx.view.freecam;
+    let _disabled = ui.begin_disabled(state.is_none());
+    let mut enabled = state.is_some_and(|s| s.enabled);
+    if ui.checkbox(ctx.t(Text::FreecamEnable), &mut enabled) {
+        push_command(Command::SetFreecam(enabled));
+    }
+    let mut smoothing = state.is_some_and(|s| s.smoothing);
+    if ui.checkbox(ctx.t(Text::FreecamSmoothing), &mut smoothing) {
+        push_command(Command::SetFreecamSmoothing(smoothing));
+    }
+    if let Some(state) = state {
+        ui.text(format!(
+            "{}: {:.1} m/s",
+            ctx.t(Text::FreecamSpeed),
+            state.speed
+        ));
+    }
+    ui.text_wrapped(ctx.t(Text::FreecamControls));
+}
+
 pub(super) fn vision(ctx: &mut TabContext<'_>) {
     split(
         ctx,
         &mut (),
         |ctx, ()| {
             let ui = ctx.ui;
-            if !ctx.section(Text::View) {
-                return;
+            if ctx.section(Text::View) {
+                let mut vision = ctx.cheat.vision;
+                ui.checkbox(ctx.t(Text::BetterVision), &mut vision.improve);
+                ui.checkbox(ctx.t(Text::ThirdPerson), &mut vision.third_person);
+                let display = default_or(ctx, vision.fov <= 60, || format!("{}°", vision.fov));
+                ctx.slider(Text::FieldOfView, 60, 140, &mut vision.fov, &display);
+                ctx.cheat.vision = vision;
             }
-            let mut vision = ctx.cheat.vision;
-            ui.checkbox(ctx.t(Text::BetterVision), &mut vision.improve);
-            ui.checkbox(ctx.t(Text::ThirdPerson), &mut vision.third_person);
-            let display = default_or(ctx, vision.fov <= 60, || format!("{}°", vision.fov));
-            ctx.slider(Text::FieldOfView, 60, 140, &mut vision.fov, &display);
-            ctx.cheat.vision = vision;
+            if ctx.section(Text::Freecam) {
+                freecam(ctx);
+            }
         },
         |ctx, ()| {
             let ui = ctx.ui;
