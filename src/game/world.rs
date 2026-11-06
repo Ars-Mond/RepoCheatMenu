@@ -1472,9 +1472,9 @@ fn apply_no_aggro(cheat: &CheatSettings) -> CallResult<()> {
     // SAFETY: both objects are live.
     let (list, steam_id) = unsafe { (read(director.debug_no_vision()), read(player.steam_id())) };
     let list = require(list, "EnemyDirector.debugNoVision")?;
-    // The id is assigned once the player registers in the stats manager; until then there is nothing to add.
+    // The id is assigned asynchronously after the player spawns; until then (null or empty) there is nothing to add.
     // SAFETY: `steam_id` is null or a live string.
-    let Some(id) = (unsafe { mono::read_string(steam_id) }) else {
+    let Some(id) = (unsafe { mono::read_string(steam_id) }).filter(|id| !id.is_empty()) else {
         return Ok(());
     };
     // SAFETY: `list` is a live List<string> of null or live strings, read before any managed call can modify it.
