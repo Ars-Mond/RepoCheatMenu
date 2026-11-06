@@ -304,6 +304,17 @@ fn save_app_settings() {
 }
 
 impl ImguiRenderLoop for Menu {
+    fn before_wnd_proc(
+        &self,
+        _hwnd: hudhook::windows::Win32::Foundation::HWND,
+        umsg: u32,
+        wparam: hudhook::windows::Win32::Foundation::WPARAM,
+        lparam: hudhook::windows::Win32::Foundation::LPARAM,
+    ) -> hudhook::BeforeWndProc {
+        input::track_mouse_message(umsg, wparam.0, lparam.0);
+        hudhook::BeforeWndProc::Continue
+    }
+
     fn initialize<'a>(&'a mut self, ctx: &mut Context, render_context: &'a mut dyn RenderContext) {
         for (name, mask, slot) in [
             (

@@ -8,7 +8,7 @@
 
 use std::ffi::{CStr, c_void};
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use hudhook::mh::MH_STATUS;
@@ -22,8 +22,13 @@ use hudhook::windows::Win32::System::LibraryLoader::{
 };
 use hudhook::windows::Win32::System::SystemServices::IMAGE_DOS_HEADER;
 use hudhook::windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use hudhook::windows::Win32::UI::Input::{
+    GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE,
+};
 use hudhook::windows::Win32::UI::WindowsAndMessaging::{
-    GetClipCursor, GetCursor, IDC_ARROW, LoadCursorW, MSG,
+    GetClipCursor, GetCursor, IDC_ARROW, LoadCursorW, MSG, WM_ACTIVATEAPP, WM_INPUT, WM_KILLFOCUS,
+    WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 use hudhook::windows::core::{PCSTR, PCWSTR, w};
 
@@ -214,8 +219,94 @@ unsafe fn install_export(
     unsafe { hook.install(target as *mut c_void, detour) }
 }
 
+/// Mouse buttons 2 to 5 held down according to the game window's messages, one bit per button in the order of [`TRACKED_MOUSE_BUTTONS`].
+///
+/// The game reads the mouse through Raw Input, and `GetAsyncKeyState` does not always see its buttons then; the window still receives `WM_INPUT` (and, without `RIDEV_NOLEGACY`, the classic button messages), which [`track_mouse_message`] follows.
+static MOUSE_BUTTONS: AtomicU8 = AtomicU8::new(0);
+
+/// Virtual keys of the tracked mouse buttons: right, middle and the two side buttons. The aimbot key may use them; the left button starts a hotkey capture, so it is never one.
+pub(crate) const TRACKED_MOUSE_BUTTONS: [i32; 4] = [0x02, 0x04, 0x05, 0x06];
+
+/// `RAWMOUSE.usButtonFlags` bits: `(down, up)` for each of [`TRACKED_MOUSE_BUTTONS`].
+const RAW_BUTTON_FLAGS: [(u16, u16); 4] = [
+    (0x0004, 0x0008),
+    (0x0010, 0x0020),
+    (0x0040, 0x0080),
+    (0x0100, 0x0200),
+];
+
+/// `XBUTTON1` in the high word of `WM_XBUTTON*`'s `wParam`; anything else is the second side button.
+const XBUTTON1: usize = 1;
+
+fn set_mouse_button(index: usize, down: bool) {
+    let bit = 1u8 << index;
+    if down {
+        MOUSE_BUTTONS.fetch_or(bit, Ordering::AcqRel);
+    } else {
+        MOUSE_BUTTONS.fetch_and(!bit, Ordering::AcqRel);
+    }
+}
+
+/// Follows the mouse buttons 2 to 5 through a message of the game window; called for every message before the window procedure.
+///
+/// Losing focus releases them all, since the button-up message then goes elsewhere.
+pub(crate) fn track_mouse_message(msg: u32, wparam: usize, lparam: isize) {
+    let side = || usize::from(((wparam >> 16) & 0xFFFF) != XBUTTON1) + 2;
+    match msg {
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => set_mouse_button(0, true),
+        WM_RBUTTONUP => set_mouse_button(0, false),
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => set_mouse_button(1, true),
+        WM_MBUTTONUP => set_mouse_button(1, false),
+        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => set_mouse_button(side(), true),
+        WM_XBUTTONUP => set_mouse_button(side(), false),
+        WM_KILLFOCUS => MOUSE_BUTTONS.store(0, Ordering::Release),
+        WM_ACTIVATEAPP if wparam == 0 => MOUSE_BUTTONS.store(0, Ordering::Release),
+        WM_INPUT => track_raw_mouse(lparam),
+        _ => {}
+    }
+}
+
+fn track_raw_mouse(lparam: isize) {
+    let mut input = RAWINPUT::default();
+    let mut size = u32::try_from(size_of::<RAWINPUT>()).unwrap_or(u32::MAX);
+    let header = u32::try_from(size_of::<RAWINPUTHEADER>()).unwrap_or(u32::MAX);
+    // SAFETY: `lparam` of WM_INPUT is the raw input handle; the buffer is a whole RAWINPUT, which fits every mouse packet. Reading does not consume the input, so the game still gets it.
+    let read = unsafe {
+        GetRawInputData(
+            HRAWINPUT(lparam as *mut c_void),
+            RID_INPUT,
+            Some((&raw mut input).cast()),
+            &raw mut size,
+            header,
+        )
+    };
+    if read == u32::MAX || input.header.dwType != RIM_TYPEMOUSE.0 {
+        return;
+    }
+    // SAFETY: the header says the packet is a mouse packet, so the mouse arm of the union is the one written.
+    let flags = unsafe { input.data.mouse.Anonymous.Anonymous.usButtonFlags };
+    for (index, (down, up)) in RAW_BUTTON_FLAGS.into_iter().enumerate() {
+        if flags & down != 0 {
+            set_mouse_button(index, true);
+        }
+        if flags & up != 0 {
+            set_mouse_button(index, false);
+        }
+    }
+}
+
 /// Returns `true` if `vk` is held down, bypassing the input blocking applied to the game.
+///
+/// Mouse buttons 2 to 5 also count as held when the window messages say so, see [`MOUSE_BUTTONS`].
 pub(crate) fn is_key_down(vk: i32) -> bool {
+    if let Some(index) = TRACKED_MOUSE_BUTTONS
+        .iter()
+        .position(|&button| button == vk)
+    {
+        if MOUSE_BUTTONS.load(Ordering::Acquire) & (1 << index) != 0 {
+            return true;
+        }
+    }
     let state = if GET_ASYNC_KEY_STATE.is_installed() {
         // SAFETY: the hook is installed and `KeyStateFn` is the signature of GetAsyncKeyState.
         unsafe { GET_ASYNC_KEY_STATE.original::<KeyStateFn>()(vk) }
@@ -519,4 +610,23 @@ unsafe extern "system" fn hooked_get_message_w(
     process_menu_toggle();
     // SAFETY: the detour runs only after installation; the signature matches GetMessageW.
     unsafe { GET_MESSAGE_W.original::<GetMessageFn>()(msg, hwnd, min, max) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_buttons_follow_window_messages() {
+        MOUSE_BUTTONS.store(0, Ordering::Release);
+        track_mouse_message(WM_XBUTTONDOWN, 2 << 16, 0);
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Acquire), 0b1000);
+        track_mouse_message(WM_RBUTTONDOWN, 0, 0);
+        track_mouse_message(WM_XBUTTONDOWN, 1 << 16, 0);
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Acquire), 0b1101);
+        track_mouse_message(WM_XBUTTONUP, 2 << 16, 0);
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Acquire), 0b0101);
+        track_mouse_message(WM_KILLFOCUS, 0, 0);
+        assert_eq!(MOUSE_BUTTONS.load(Ordering::Acquire), 0);
+    }
 }
