@@ -17,6 +17,7 @@ mod hook;
 mod input;
 mod log;
 mod mono;
+mod packing;
 mod proxy;
 mod settings;
 mod startup;

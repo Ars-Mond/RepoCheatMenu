@@ -12,7 +12,7 @@ use super::lang::Text;
 use super::{HotkeyTarget, Menu, hotkey_name, save_app_settings};
 use crate::game::state::{
     BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, GameView,
-    HealthPackKind, MAX_TOKENS_PER_ADD, ObjectId, UpgradeKind, UsableItem, push_command,
+    HealthPackKind, MAX_TOKENS_PER_ADD, ObjectId, PackView, UpgradeKind, UsableItem, push_command,
     take_backup_result,
 };
 use crate::settings::{
@@ -621,6 +621,7 @@ pub(super) fn valuables(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                 if ctx.wide_button(ctx.t(Text::ActivateNext), can_activate) {
                     push_command(Command::ActivateNextExtraction);
                 }
+                pack_valuables(ctx);
             }
             if ctx.section(Text::SpawnHeader) {
                 let spawn = ctx.t(Text::Spawn);
@@ -752,6 +753,30 @@ pub(super) fn level(ctx: &mut TabContext<'_>) {
             }
         },
     );
+}
+
+/// Packing valuables onto the extraction platform: the button, its progress and the area outline.
+fn pack_valuables(ctx: &mut TabContext<'_>) {
+    let ui = ctx.ui;
+    let view = ctx.view;
+    let working = view.pack == PackView::Working;
+    let can_pack = ctx.host_in_game() && view.extraction_active == Some(true) && !working;
+    if ctx.wide_button(ctx.t(Text::PackValuables), can_pack) {
+        push_command(Command::PackValuables);
+    }
+    ctx.tooltip(Text::PackValuablesHint);
+    match view.pack {
+        PackView::Idle => {}
+        PackView::Working => ui.text_disabled(ctx.t(Text::Packing)),
+        PackView::Done { placed, total } => {
+            ui.text_disabled(format!("{}: {placed} / {total}", ctx.t(Text::Packed)));
+        }
+        PackView::NoPoint => ui.text_disabled(ctx.t(Text::PackNoPoint)),
+    }
+    let mut extraction = ctx.cheat.extraction;
+    ui.checkbox(ctx.t(Text::ShowPackZone), &mut extraction.show_pack_zone);
+    ctx.tooltip(Text::ShowPackZoneHint);
+    ctx.cheat.extraction = extraction;
 }
 
 /// The "freeze extraction" hotkey button, disabled on clients.

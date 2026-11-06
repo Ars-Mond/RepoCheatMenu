@@ -156,7 +156,11 @@ mono_class! {
         field bounding_box: Vector3 = c"boundingBox";
         field mid_point: Vector3 = c"midPoint";
         field impact_detector: PhysGrabObjectImpactDetector = c"impactDetector";
+        field grabbed: MonoBool = c"grabbed";
+        field rb: ObjPtr = c"rb";
+        field mass_original: f32 = c"massOriginal";
         method physics_grabbing_manipulation = (c"PhysicsGrabbingManipulation", Params(0));
+        method teleport = (c"Teleport", Params(2));
     }
 }
 
@@ -366,6 +370,7 @@ mono_class! {
         method break_object = (c"Break", ANY);
         method destroy_object = (c"DestroyObject", ANY);
         method heal_logic = (c"HealLogic", ANY);
+        method impact_disable = (c"ImpactDisable", Params(1));
     }
 }
 
@@ -447,6 +452,7 @@ mono_class! {
     pub(crate) struct ExtractionPoint in extraction_point = (ASM, c"", c"ExtractionPoint") {
         field is_locked: MonoBool = c"isLocked";
         field current_state: i32 = c"currentState";
+        field extraction_area: GameObject = c"extractionArea";
         method state_set = (c"StateSet", Params(1));
         method on_click = (c"OnClick", Params(0));
     }

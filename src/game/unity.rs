@@ -223,7 +223,8 @@ pub(crate) fn boxed_vector3(value: Vector3) -> Boxed<Vector3> {
     Boxed::new(vtable(value_types().vector3.1), value)
 }
 
-fn boxed_quaternion(value: Quaternion) -> Boxed<Quaternion> {
+/// Boxes a `Quaternion` for a thunk argument.
+pub(crate) fn boxed_quaternion(value: Quaternion) -> Boxed<Quaternion> {
     Boxed::new(vtable(value_types().quaternion), value)
 }
 
@@ -289,6 +290,8 @@ mono_class! {
         method get_up = (c"get_up", Params(0));
         method set_local_position = (c"set_localPosition", Params(1));
         method get_child = (c"GetChild", Params(1));
+        method get_rotation = (c"get_rotation", Params(0));
+        method transform_point = (c"TransformPoint", Signature("UnityEngine.Vector3(UnityEngine.Vector3)"));
     }
 }
 
@@ -344,6 +347,65 @@ mono_class! {
     /// `UnityEngine.Collider`.
     pub(crate) struct Collider in collider = (c"UnityEngine.PhysicsModule", c"UnityEngine", c"Collider") {
         method get_bounds = (c"get_bounds", Params(0));
+        method get_enabled = (c"get_enabled", Params(0));
+        method get_is_trigger = (c"get_isTrigger", Params(0));
+        method get_attached_rigidbody = (c"get_attachedRigidbody", Params(0));
+    }
+}
+
+mono_class! {
+    /// `UnityEngine.BoxCollider`.
+    pub(crate) struct BoxCollider in box_collider = (c"UnityEngine.PhysicsModule", c"UnityEngine", c"BoxCollider") {
+        method get_center = (c"get_center", Params(0));
+        method get_size = (c"get_size", Params(0));
+    }
+}
+
+mono_class! {
+    /// `UnityEngine.SphereCollider`.
+    pub(crate) struct SphereCollider in sphere_collider = (c"UnityEngine.PhysicsModule", c"UnityEngine", c"SphereCollider") {
+        method get_center = (c"get_center", Params(0));
+        method get_radius = (c"get_radius", Params(0));
+    }
+}
+
+mono_class! {
+    /// `UnityEngine.CapsuleCollider`.
+    pub(crate) struct CapsuleCollider in capsule_collider = (c"UnityEngine.PhysicsModule", c"UnityEngine", c"CapsuleCollider") {
+        method get_center = (c"get_center", Params(0));
+        method get_radius = (c"get_radius", Params(0));
+        method get_height = (c"get_height", Params(0));
+        method get_direction = (c"get_direction", Params(0));
+    }
+}
+
+mono_class! {
+    /// `UnityEngine.MeshCollider`.
+    pub(crate) struct MeshCollider in mesh_collider = (c"UnityEngine.PhysicsModule", c"UnityEngine", c"MeshCollider") {
+        method get_shared_mesh = (c"get_sharedMesh", Params(0));
+    }
+}
+
+mono_class! {
+    /// `UnityEngine.Rigidbody`.
+    pub(crate) struct Rigidbody in rigidbody = (c"UnityEngine.PhysicsModule", c"UnityEngine", c"Rigidbody") {
+        method get_linear_velocity = (c"get_linearVelocity", Params(0));
+        method set_linear_velocity = (c"set_linearVelocity", Params(1));
+        method set_angular_velocity = (c"set_angularVelocity", Params(1));
+    }
+}
+
+mono_class! {
+    /// `UnityEngine.Mesh`.
+    pub(crate) struct Mesh in mesh = (c"UnityEngine.CoreModule", c"UnityEngine", c"Mesh") {
+        method get_bounds = (c"get_bounds", Params(0));
+    }
+}
+
+mono_class! {
+    /// `UnityEngine.MeshFilter`.
+    pub(crate) struct MeshFilter in mesh_filter = (c"UnityEngine.CoreModule", c"UnityEngine", c"MeshFilter") {
+        method get_shared_mesh = (c"get_sharedMesh", Params(0));
     }
 }
 
@@ -481,6 +543,13 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         Screen::resolve(),
         Application::resolve(),
         Collider::resolve(),
+        BoxCollider::resolve(),
+        SphereCollider::resolve(),
+        CapsuleCollider::resolve(),
+        MeshCollider::resolve(),
+        Rigidbody::resolve(),
+        Mesh::resolve(),
+        MeshFilter::resolve(),
         Physics::resolve(),
         RaycastHitClass::resolve(),
         Renderer::resolve(),
@@ -910,6 +979,183 @@ impl Collider {
         }?;
         // SAFETY: the thunk returns a boxed Bounds.
         unsafe { Boxed::unbox(boxed) }.ok_or(CallError::Null("Collider.get_bounds"))
+    }
+}
+
+/// Calls a getter of `object` that returns a value type, which the thunk returns boxed.
+fn get_value<T: Copy>(
+    object: ObjPtr,
+    method: crate::mono::Method,
+    label: &'static str,
+) -> CallResult<T> {
+    let object = require(object, label)?;
+    // SAFETY: attached thread; callers pass getters of the form `T (object)` for a value type with the layout of `T`, which the thunk returns boxed.
+    let boxed = unsafe {
+        call_thunk!(
+            method,
+            "value getter",
+            fn(ObjPtr) -> *const Boxed<T>,
+            (object)
+        )
+    }?;
+    // SAFETY: the thunk returned null or a boxed `T`.
+    unsafe { Boxed::unbox(boxed) }.ok_or(CallError::Null(label))
+}
+
+/// Calls a getter of `object` that returns a primitive (`float`, `int`, `bool`) or an object reference, which the thunk returns unboxed.
+fn get_plain<T: Copy>(
+    object: ObjPtr,
+    method: crate::mono::Method,
+    label: &'static str,
+) -> CallResult<T> {
+    let object = require(object, label)?;
+    // SAFETY: attached thread; callers pass getters of the form `T (object)` whose return type matches `T`.
+    unsafe { call_thunk!(method, "getter", fn(ObjPtr) -> T, (object)) }
+}
+
+/// Calls a setter of `object` that takes a `Vector3`.
+fn set_vector3(
+    object: ObjPtr,
+    method: crate::mono::Method,
+    label: &'static str,
+    value: Vector3,
+) -> CallResult<()> {
+    let object = require(object, label)?;
+    let value = boxed_vector3(value);
+    // SAFETY: attached thread; callers pass setters of the form `void (object, Vector3)`.
+    unsafe {
+        call_thunk!(
+            method,
+            "Vector3 setter",
+            fn(ObjPtr, *const Boxed<Vector3>) -> (),
+            (object, value.as_ptr())
+        )
+    }
+}
+
+impl Transform {
+    /// World rotation.
+    pub(crate) fn rotation(self) -> CallResult<Quaternion> {
+        get_value(self.0, Self::get_rotation(), "Transform.rotation")
+    }
+
+    /// `Transform.TransformPoint`: a point from local into world space, with position, rotation and scale.
+    pub(crate) fn point_to_world(self, local: Vector3) -> CallResult<Vector3> {
+        let transform = require(self.0, "Transform")?;
+        let local = boxed_vector3(local);
+        // SAFETY: attached thread; the overload was selected by its exact managed signature and returns the Vector3 boxed.
+        let boxed = unsafe {
+            call_thunk!(
+                Self::transform_point(),
+                "Transform.TransformPoint",
+                fn(ObjPtr, *const Boxed<Vector3>) -> *const Boxed<Vector3>,
+                (transform, local.as_ptr())
+            )
+        }?;
+        // SAFETY: the thunk returned null or a boxed Vector3.
+        unsafe { Boxed::unbox(boxed) }.ok_or(CallError::Null("Transform.TransformPoint"))
+    }
+}
+
+impl Collider {
+    /// `Collider.enabled`.
+    pub(crate) fn is_enabled(collider: ObjPtr) -> CallResult<bool> {
+        get_plain::<MonoBool>(collider, Self::get_enabled(), "Collider.enabled").map(|v| v != 0)
+    }
+
+    /// `Collider.isTrigger`.
+    pub(crate) fn is_trigger(collider: ObjPtr) -> CallResult<bool> {
+        get_plain::<MonoBool>(collider, Self::get_is_trigger(), "Collider.isTrigger")
+            .map(|v| v != 0)
+    }
+
+    /// `Collider.attachedRigidbody`, possibly null.
+    pub(crate) fn attached_rigidbody(collider: ObjPtr) -> CallResult<ObjPtr> {
+        get_plain(
+            collider,
+            Self::get_attached_rigidbody(),
+            "Collider.attachedRigidbody",
+        )
+    }
+}
+
+impl BoxCollider {
+    /// `(center, size)` in the collider's local space.
+    pub(crate) fn shape(collider: ObjPtr) -> CallResult<(Vector3, Vector3)> {
+        Ok((
+            get_value(collider, Self::get_center(), "BoxCollider.center")?,
+            get_value(collider, Self::get_size(), "BoxCollider.size")?,
+        ))
+    }
+}
+
+impl SphereCollider {
+    /// `(center, radius)` in the collider's local space.
+    pub(crate) fn shape(collider: ObjPtr) -> CallResult<(Vector3, f32)> {
+        Ok((
+            get_value(collider, Self::get_center(), "SphereCollider.center")?,
+            get_plain(collider, Self::get_radius(), "SphereCollider.radius")?,
+        ))
+    }
+}
+
+impl CapsuleCollider {
+    /// `(center, radius, height, direction)` in the collider's local space; `height` includes the caps and `direction` is the index of the capsule axis.
+    pub(crate) fn shape(collider: ObjPtr) -> CallResult<(Vector3, f32, f32, i32)> {
+        Ok((
+            get_value(collider, Self::get_center(), "CapsuleCollider.center")?,
+            get_plain(collider, Self::get_radius(), "CapsuleCollider.radius")?,
+            get_plain(collider, Self::get_height(), "CapsuleCollider.height")?,
+            get_plain(collider, Self::get_direction(), "CapsuleCollider.direction")?,
+        ))
+    }
+}
+
+impl MeshCollider {
+    /// `MeshCollider.sharedMesh`, possibly null.
+    pub(crate) fn mesh(collider: ObjPtr) -> CallResult<ObjPtr> {
+        get_plain(collider, Self::get_shared_mesh(), "MeshCollider.sharedMesh")
+    }
+}
+
+impl MeshFilter {
+    /// `MeshFilter.sharedMesh`, possibly null.
+    pub(crate) fn mesh(filter: ObjPtr) -> CallResult<ObjPtr> {
+        get_plain(filter, Self::get_shared_mesh(), "MeshFilter.sharedMesh")
+    }
+}
+
+impl Mesh {
+    /// Bounds of a mesh in its local space; available even when the mesh data is not readable.
+    pub(crate) fn bounds_of(mesh: ObjPtr) -> CallResult<Bounds> {
+        get_value(mesh, Self::get_bounds(), "Mesh.bounds")
+    }
+}
+
+impl Rigidbody {
+    /// `Rigidbody.linearVelocity`.
+    pub(crate) fn velocity(body: ObjPtr) -> CallResult<Vector3> {
+        get_value(
+            body,
+            Self::get_linear_velocity(),
+            "Rigidbody.linearVelocity",
+        )
+    }
+
+    /// Clears the linear and angular velocity.
+    pub(crate) fn stop(body: ObjPtr) -> CallResult<()> {
+        set_vector3(
+            body,
+            Self::set_linear_velocity(),
+            "Rigidbody.linearVelocity",
+            Vector3::ZERO,
+        )?;
+        set_vector3(
+            body,
+            Self::set_angular_velocity(),
+            "Rigidbody.angularVelocity",
+            Vector3::ZERO,
+        )
     }
 }
 

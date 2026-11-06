@@ -253,6 +253,19 @@ impl Painter<'_> {
                     }
                 }
             }
+            EspMarker::PackZone { corners } => {
+                // Edges with a corner behind the camera are skipped.
+                for (start, end) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                    if let (Some(start), Some(end)) = (start, end) {
+                        let (start, end) = (self.point(*start), self.point(*end));
+                        self.list.add_line(start, end, BLACK).thickness(3.0).build();
+                        self.list
+                            .add_line(start, end, colors.extraction_active)
+                            .thickness(1.5)
+                            .build();
+                    }
+                }
+            }
             EspMarker::Truck { pos } => {
                 let [x, y] = self.point(*pos);
                 self.list

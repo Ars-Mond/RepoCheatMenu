@@ -19,6 +19,7 @@ use super::classes::{
     SpectateCamera, StatsManager, TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read,
     read_static, write,
 };
+use super::pack;
 use super::state::{
     self, BackupResult, BoxLimitView, COSMETIC_RARITIES, COSMETIC_RARITY_COLORS, Command,
     CosmeticInfo, CosmeticStage, CosmeticsView, EspFrame, EspMarker, FreecamView, GameView,
@@ -539,6 +540,13 @@ pub(crate) fn on_post_late_update() {
             report(&format!("{command:?}"), error);
         }
     }
+    if host && in_game() {
+        if let Err(error) = pack::tick() {
+            report("packing", error);
+        }
+    } else {
+        pack::cancel();
+    }
     state::publish_view(build_view());
 
     if let Err(error) = apply_box_spawn(cheat.cosmetics.box_spawn) {
@@ -610,6 +618,7 @@ fn esp_enabled(cheat: &CheatSettings) -> bool {
         || cheat.players.esp_mode.markers()
         || cheat.valuables.esp_mode.markers()
         || cheat.extraction.esp
+        || cheat.extraction.show_pack_zone
         || cheat.truck.esp
         || cheat.cosmetics.esp_mode.markers()
 }
@@ -706,6 +715,7 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
             }
         }
         Command::ActivateNextExtraction => activate_next_extraction(),
+        Command::PackValuables if host_in_game => pack::start(),
         Command::SpawnItem(index) if host_in_game => {
             match pool_entry(|pools| pools.items.get(index).map(|i| i.1)) {
                 // SAFETY: pooled items are pinned and live.
@@ -1420,6 +1430,7 @@ fn build_view() -> GameView {
             .non_null()
             .map(|director| flag(read(director.extraction_point_active())));
         view.truck_available = !read_static(TruckSafetySpawnPoint::instance()).0.is_null();
+        view.pack = pack::view();
         if let Some(stats) = read_static(StatsManager::instance()).non_null() {
             view.currency = call_thunk!(
                 StatsManager::get_run_stat_currency(),
@@ -2046,6 +2057,9 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
     if cheat.truck.esp {
         collect_truck(&projector, &mut markers)?;
     }
+    if cheat.extraction.show_pack_zone {
+        collect_pack_zone(&projector, &mut markers)?;
+    }
     if cheat.players.esp_mode.markers() {
         collect_players(&projector, cheat.players.esp_mode.into(), &mut markers)?;
     }
@@ -2312,6 +2326,19 @@ fn collect_extraction_points(
         })();
         keep_marker("ESP extraction point", marker, out);
     }
+    Ok(())
+}
+
+/// Collects the outline of the packing zone of the active extraction point; drawn first, under every other marker.
+fn collect_pack_zone(projector: &Projector, out: &mut Vec<(f32, EspMarker)>) -> CallResult<()> {
+    let Some(frame) = pack::extraction_zone()? else {
+        return Ok(());
+    };
+    let mut corners = [None; 4];
+    for (slot, corner) in corners.iter_mut().zip(frame.corners()) {
+        *slot = projector.point(corner)?;
+    }
+    out.push((f32::INFINITY, EspMarker::PackZone { corners }));
     Ok(())
 }
 

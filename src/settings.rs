@@ -304,6 +304,8 @@ settings_table! {
         esp: bool = false,
         /// Prevents extraction points from completing; host only.
         freeze: bool = false,
+        /// Outlines the floor area of the active extraction point that valuables are packed onto.
+        show_pack_zone: bool = false,
     }
 }
 

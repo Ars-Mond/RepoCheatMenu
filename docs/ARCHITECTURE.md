@@ -16,6 +16,8 @@
 | `game/hooks.rs` | hooks of game, engine and player loop functions | `game_hooks.cpp` |
 | `game/world.rs` | main-thread logic: status, object pools, menu commands, camera, ESP collection, chams, laser | `game_hooks.cpp` (`EventSystem.Update`, loop hooks, `Parse*`) |
 | `game/state.rs` | data exchanged with the UI: game snapshot, ESP frame, command queue | `Context` fields and triple buffers in `cheat.h` |
+| `game/pack.rs` | packing valuables onto the extraction platform: measuring colliders, the zone, staged teleports, re-packing what rolled off | none |
+| `packing.rs` | game-independent 2.5D heightmap packer used by `game/pack.rs` | none |
 | `hook.rs` | MinHook wrapper | `safetyhook` |
 | `input.rs` | cursor and keyboard hooks, menu toggling on the window thread | `win_hooks.cpp` |
 | `ui/` | ImGui menu, ESP drawing and localization (EN/RU) | `visuals.cpp`, `widgets.cpp`, `haxsdk/gui` |

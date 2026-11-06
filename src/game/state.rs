@@ -234,6 +234,20 @@ pub(crate) struct FreecamView {
     pub(crate) speed: f32,
 }
 
+/// Progress of packing valuables onto the extraction platform.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PackView {
+    /// Nothing was packed during this level.
+    #[default]
+    Idle,
+    /// Valuables are being measured, arranged or moved.
+    Working,
+    /// The last packing finished: `placed` of `total` valuables ended up on the platform.
+    Done { placed: usize, total: usize },
+    /// There is no active extraction point to pack onto.
+    NoPoint,
+}
+
 /// A usable item lying in the level (upgrade or medkit).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsableItem<K> {
@@ -282,6 +296,8 @@ pub(crate) struct GameView {
     pub(crate) currency: Option<i32>,
     /// Whether an extraction point is currently active, while a round is running.
     pub(crate) extraction_active: Option<bool>,
+    /// Progress of packing valuables onto the active extraction point.
+    pub(crate) pack: PackView,
     pub(crate) truck_available: bool,
     /// The game's free camera, while its command handler exists.
     pub(crate) freecam: Option<FreecamView>,
@@ -368,6 +384,10 @@ pub(crate) enum EspMarker {
         /// `(current, max)` health of the box, which breaks when it reaches zero.
         health: Option<(i32, i32)>,
     },
+    /// Outline of the floor area where valuables are packed; corners behind the camera are `None`.
+    PackZone {
+        corners: [Option<[f32; 2]>; 4],
+    },
 }
 
 /// ESP markers of one frame, sorted from the farthest to the nearest so nearer markers are drawn on top.
@@ -400,6 +420,8 @@ pub(crate) enum Command {
         value: i32,
     },
     ActivateNextExtraction,
+    /// Packs every valuable onto the platform of the active extraction point; host only.
+    PackValuables,
     SpawnItem(usize),
     AddLevelsCompleted(i32),
     NextLevel,
