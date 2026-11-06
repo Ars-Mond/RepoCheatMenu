@@ -1,6 +1,6 @@
 [package]
 name = "repo_cheat_menu"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Internal ImGui menu for R.E.P.O. (Unity/Mono), loaded through a version.dll proxy"
