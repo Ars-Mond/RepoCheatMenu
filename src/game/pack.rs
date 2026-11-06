@@ -41,8 +41,8 @@ const SETTLE_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_RETRIES: u8 = 2;
 /// A valuable whose center is this far outside the zone horizontally has rolled off.
 const OUTSIDE_MARGIN: f32 = 0.1;
-/// Packing never stacks higher than this above the platform floor, in meters.
-const HEIGHT_LIMIT: f32 = 2.0;
+/// Packing never stacks higher than this above the platform floor, in meters; the extraction tube leaves room for tall stacks and for long valuables stood on end.
+const HEIGHT_LIMIT: f32 = 5.0;
 /// Clearance kept from the edges of the platform, in meters.
 const EDGE_MARGIN: f32 = 0.05;
 /// Platform size used when the extraction area mesh is unavailable or implausible: `(width, depth)` in meters.
