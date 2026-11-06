@@ -68,6 +68,7 @@ static IMPACT_DESTROY: Hook = Hook::new("PhysGrabObjectImpactDetector.DestroyObj
 static BATTERY_UPDATE: Hook = Hook::new("ItemBattery.Update");
 static CAMERA_PRE_RENDER: Hook = Hook::new("Camera.FireOnPreRender");
 static GUN_UPDATE: Hook = Hook::new("ItemGun.Update");
+static GUN_FIXED_UPDATE: Hook = Hook::new("ItemGun.FixedUpdate");
 static SET_RUN_LEVEL: Hook = Hook::new("RunManager.SetRunLevel");
 static OVER_CHARGE: Hook = Hook::new("PhysGrabber.PhysGrabOverCharge");
 static HEAD_ENERGY: Hook = Hook::new("SpectateCamera.HeadEnergyLogic");
@@ -197,6 +198,11 @@ pub(crate) fn install(loops: &LoopFunctions) -> Result<(), HookError> {
             GUN_UPDATE,
             ItemGun::update().native(),
             hooked_gun_update as GunUpdateFn
+        );
+        hook!(
+            GUN_FIXED_UPDATE,
+            ItemGun::fixed_update().native(),
+            hooked_gun_fixed_update as GunUpdateFn
         );
         hook!(
             SET_RUN_LEVEL,
@@ -613,8 +619,18 @@ unsafe extern "C" fn hooked_pre_render(camera: Camera) {
 
 unsafe extern "C" fn hooked_gun_update(this: ItemGun) {
     world::update_gun_laser(this);
+    super::aimbot::apply_no_recoil(this);
     // SAFETY: installed hook; `GunUpdateFn` is the signature of the target.
     unsafe { GUN_UPDATE.original::<GunUpdateFn>()(this) }
+}
+
+/// The game computes how a held weapon should be turned in `FixedUpdate`; the aimbot overrides that right after it.
+unsafe extern "C" fn hooked_gun_fixed_update(this: ItemGun) {
+    // SAFETY: installed hook; `GunUpdateFn` is the signature of the target.
+    unsafe { GUN_FIXED_UPDATE.original::<GunUpdateFn>()(this) };
+    if !this.0.is_null() {
+        super::aimbot::after_gun_fixed_update(this);
+    }
 }
 
 unsafe extern "C" fn hooked_set_run_level(this: RunManager) {

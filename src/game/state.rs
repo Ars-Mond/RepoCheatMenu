@@ -289,6 +289,10 @@ pub(crate) struct GameView {
     pub(crate) upgrades: Vec<UsableItem<UpgradeKind>>,
     pub(crate) health_packs: Vec<UsableItem<HealthPackKind>>,
     pub(crate) enemy_names: Vec<String>,
+    /// Every enemy type the level can spawn, for the aimbot target list.
+    pub(crate) enemy_types: Vec<String>,
+    /// `gunRange` of the ranged weapon the local player held last, in meters.
+    pub(crate) gun_range: Option<f32>,
     pub(crate) item_names: Vec<String>,
     pub(crate) valuable_names: Vec<String>,
     pub(crate) levels: Vec<LevelInfo>,
@@ -396,6 +400,8 @@ pub(crate) struct EspFrame {
     /// Game screen size the coordinates refer to.
     pub(crate) screen: [f32; 2],
     pub(crate) markers: Vec<EspMarker>,
+    /// Radius in game pixels of the aimbot field of view around the screen center, when it is shown and smaller than the screen.
+    pub(crate) fov_circle: Option<f32>,
 }
 
 /// An action requested by the UI.

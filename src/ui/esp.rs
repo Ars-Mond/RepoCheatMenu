@@ -88,7 +88,8 @@ pub(super) fn draw(
     sizes: &EspTextSizes,
     icons: &Icons,
 ) {
-    if frame.markers.is_empty() || frame.screen[0] <= 0.0 || frame.screen[1] <= 0.0 {
+    let empty = frame.markers.is_empty() && frame.fov_circle.is_none();
+    if empty || frame.screen[0] <= 0.0 || frame.screen[1] <= 0.0 {
         return;
     }
     let display = ui.io().display_size;
@@ -103,6 +104,23 @@ pub(super) fn draw(
     };
     for marker in &frame.markers {
         painter.marker(marker, colors, sizes);
+    }
+    if let Some(radius) = frame.fov_circle {
+        let center = painter.point([frame.screen[0] / 2.0, frame.screen[1] / 2.0]);
+        // The circle is scaled vertically, which matches the camera field of view.
+        let radius = radius * scale[1];
+        painter
+            .list
+            .add_circle(center, radius, BLACK)
+            .num_segments(64)
+            .thickness(3.0)
+            .build();
+        painter
+            .list
+            .add_circle(center, radius, WHITE)
+            .num_segments(64)
+            .thickness(1.0)
+            .build();
     }
 }
 

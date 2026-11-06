@@ -22,7 +22,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::settings::{self, AppSettings, CheatSettings};
+use serde::{Deserialize, Serialize};
+
+use crate::settings::{self, AimPriority, AppSettings, CheatSettings};
 
 /// Global preferences file.
 const APP_FILE: &str = "repo_cheat_menu.toml";
@@ -107,9 +109,37 @@ fn profile_path(name: &str) -> Result<PathBuf, ConfigError> {
     Ok(PathBuf::from(PROFILES_DIR).join(format!("{name}.{PROFILE_EXT}")))
 }
 
+/// The parts of a profile file that are not in [`CheatSettings`].
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct ProfileExtras {
+    /// The aimbot's custom target order, written as `[[aimbot_targets]]` tables at the end of the file.
+    #[serde(default)]
+    aimbot_targets: Vec<AimPriority>,
+}
+
 /// Parses a profile and clamps its values to the valid ranges.
 fn parse_profile(text: &str) -> Result<CheatSettings, ConfigError> {
     Ok(toml::from_str::<CheatSettings>(text)?.clamped())
+}
+
+/// Parses the custom aimbot targets of a profile; unknown keys are ignored, so it reads its own part of the same file as [`parse_profile`].
+fn parse_aim_targets(text: &str) -> Result<Vec<AimPriority>, ConfigError> {
+    Ok(toml::from_str::<ProfileExtras>(text)?.aimbot_targets)
+}
+
+/// Encodes a profile: the settings tables, then the custom aimbot targets, if any.
+///
+/// The targets go last because an array of tables cannot be followed by the plain keys of the settings.
+fn encode_profile(cheat: &CheatSettings, targets: &[AimPriority]) -> Result<String, ConfigError> {
+    let mut text = toml::to_string(cheat)?;
+    if !targets.is_empty() {
+        let extras = ProfileExtras {
+            aimbot_targets: targets.to_vec(),
+        };
+        text.push('\n');
+        text.push_str(&toml::to_string(&extras)?);
+    }
+    Ok(text)
 }
 
 /// Parses app preferences and replaces invalid values with defaults.
@@ -149,7 +179,7 @@ pub(crate) fn save_app() -> Result<(), ConfigError> {
 /// Returns [`ConfigError::InvalidName`] for an invalid name, or another [`ConfigError`] if the file cannot be written.
 pub(crate) fn save_profile(name: &str) -> Result<(), ConfigError> {
     let path = profile_path(name)?;
-    let text = toml::to_string(&settings::cheat())?;
+    let text = encode_profile(&settings::cheat(), &settings::aim_priority())?;
     fs::create_dir_all(PROFILES_DIR)?;
     fs::write(path, text)?;
     Ok(())
@@ -162,7 +192,10 @@ pub(crate) fn save_profile(name: &str) -> Result<(), ConfigError> {
 /// Returns [`ConfigError::InvalidName`] for an invalid name, or another [`ConfigError`] if the file cannot be read or parsed. The current settings are kept on error.
 pub(crate) fn load_profile(name: &str) -> Result<(), ConfigError> {
     let text = fs::read_to_string(profile_path(name)?)?;
-    settings::set_cheat(parse_profile(&text)?);
+    let cheat = parse_profile(&text)?;
+    let targets = parse_aim_targets(&text)?;
+    settings::set_cheat(cheat);
+    settings::set_aim_priority(targets);
     Ok(())
 }
 
@@ -326,6 +359,32 @@ mod tests {
         let text = toml::to_string(&original).expect("settings always encode");
         assert!(text.contains("[health]"));
         assert_eq!(parse_profile(&text).expect("encoded text parses"), original);
+    }
+
+    #[test]
+    fn aim_targets_round_trip_after_the_settings() {
+        let mut cheat = CheatSettings::DEFAULT;
+        cheat.aimbot.enabled = true;
+        cheat.cosmetics.esp_mode = settings::EspMode::Text;
+        let targets = vec![
+            AimPriority {
+                name: "Huntsman".to_owned(),
+                enabled: true,
+            },
+            AimPriority {
+                name: "Robe".to_owned(),
+                enabled: false,
+            },
+        ];
+        let text = encode_profile(&cheat, &targets).expect("profile encodes");
+        assert_eq!(parse_profile(&text).expect("settings parse"), cheat);
+        assert_eq!(parse_aim_targets(&text).expect("targets parse"), targets);
+
+        let plain = encode_profile(&cheat, &[]).expect("profile encodes");
+        assert!(!plain.contains("aimbot_targets"));
+        assert!(parse_aim_targets(&plain).expect("targets parse").is_empty());
+        let missing_flag = "[[aimbot_targets]]\nname = \"Duck\"\n";
+        assert!(parse_aim_targets(missing_flag).expect("targets parse")[0].enabled);
     }
 
     #[test]

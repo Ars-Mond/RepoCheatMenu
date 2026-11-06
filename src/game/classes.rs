@@ -3,7 +3,9 @@
 //! Field offsets, static field addresses and compiled methods are resolved by name at startup through [`resolve_all`], which keeps the bindings working across game updates as long as the names stay the same.
 
 use super::binding::{call_thunk, mono_class};
-use super::unity::{self, CallResult, Camera, GameObject, PhotonView, Transform, Vector3, require};
+use super::unity::{
+    self, CallResult, Camera, GameObject, PhotonView, Quaternion, Transform, Vector3, require,
+};
 use crate::mono::{ANY, MethodQuery::Params, MonoBool, MonoError, ObjPtr};
 
 const ASM: &std::ffi::CStr = c"Assembly-CSharp";
@@ -35,6 +37,7 @@ mono_class! {
         field player_avatar_visuals: PlayerAvatarVisuals = c"playerAvatarVisuals";
         field voice_chat_fetched: MonoBool = c"voiceChatFetched";
         field steam_id: ObjPtr = c"steamID";
+        field local_camera: PlayerLocalCamera = c"localCamera";
         static instance: PlayerAvatar = c"instance";
         method player_death = (c"PlayerDeath", ANY);
         method revive = (c"Revive", ANY);
@@ -159,6 +162,7 @@ mono_class! {
         field impact_detector: PhysGrabObjectImpactDetector = c"impactDetector";
         field grabbed: MonoBool = c"grabbed";
         field rb: ObjPtr = c"rb";
+        field player_grabbing: ObjPtr = c"playerGrabbing";
         field mass_original: f32 = c"massOriginal";
         method physics_grabbing_manipulation = (c"PhysicsGrabbingManipulation", Params(0));
         method teleport = (c"Teleport", Params(2));
@@ -170,7 +174,18 @@ mono_class! {
     pub(crate) struct PhysGrabber in phys_grabber = (ASM, c"", c"PhysGrabber") {
         field grab_range: f32 = c"grabRange";
         field grab_strength: f32 = c"grabStrength";
+        field grabbed: MonoBool = c"grabbed";
+        field grabbed_phys_grab_object: PhysGrabObject = c"grabbedPhysGrabObject";
+        field is_rotating: MonoBool = c"isRotating";
+        field player_avatar: PlayerAvatar = c"playerAvatar";
+        field phys_rotation: Quaternion = c"physRotation";
+        field camera_relative_grabbed_forward: Vector3 = c"cameraRelativeGrabbedForward";
+        field camera_relative_grabbed_up: Vector3 = c"cameraRelativeGrabbedUp";
+        field mouse_turning_velocity: Vector3 = c"mouseTurningVelocity";
+        field is_rotating_timer: f32 = c"isRotatingTimer";
+        static instance: PhysGrabber = c"instance";
         method phys_grab_logic = (c"PhysGrabLogic", Params(0));
+        method gamepad_melee_rotation_get = (c"GamepadMeleeRotationGet", Params(0));
         method ray_check = (c"RayCheck", Params(1));
         method phys_grab_over_charge = (c"PhysGrabOverCharge", ANY);
     }
@@ -420,7 +435,13 @@ mono_class! {
         field phys_grab_object: PhysGrabObject = c"physGrabObject";
         field gun_muzzle: Transform = c"gunMuzzle";
         field gun_range: f32 = c"gunRange";
+        field gun_recoil_force: f32 = c"gunRecoilForce";
+        field camera_shake_multiplier: f32 = c"cameraShakeMultiplier";
+        field camera_impact_multiplier: f32 = c"cameraImpactMultiplier";
         method update = (c"Update", Params(0));
+        method fixed_update = (c"FixedUpdate", Params(0));
+        method aim_rotation_get = (c"AimRotationGet", Params(5));
+        method aim_gravity_rotation_get = (c"AimGravityRotationGet", Params(2));
     }
 }
 
@@ -494,6 +515,24 @@ mono_class! {
         field cosmetic_world_objects: ObjPtr = c"cosmeticWorldObjects";
         field cosmetic_world_objects_extracted: ObjPtr = c"cosmeticWorldObjectsExtracted";
         static instance: RoundDirector = c"instance";
+    }
+}
+
+mono_class! {
+    /// `PlayerLocalCamera`: the camera rig of the local player.
+    pub(crate) struct PlayerLocalCamera in player_local_camera = (ASM, c"", c"PlayerLocalCamera") {
+        method get_override_transform = (c"GetOverrideTransform", Params(0));
+    }
+}
+
+mono_class! {
+    /// `CameraAim`: turns the player camera from mouse or gamepad input.
+    pub(crate) struct CameraAim in camera_aim = (ASM, c"", c"CameraAim") {
+        field aim_vertical: f32 = c"aimVertical";
+        field aim_horizontal: f32 = c"aimHorizontal";
+        field aim_target_timer: f32 = c"AimTargetTimer";
+        static instance: CameraAim = c"Instance";
+        method set_player_aim = (c"SetPlayerAim", Params(2));
     }
 }
 
@@ -660,6 +699,8 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         RoundDirector::resolve(),
         TruckSafetySpawnPoint::resolve(),
         MenuPageSaves::resolve(),
+        PlayerLocalCamera::resolve(),
+        CameraAim::resolve(),
         PlayerDeathHead::resolve(),
         MetaManager::resolve(),
         Map::resolve(),

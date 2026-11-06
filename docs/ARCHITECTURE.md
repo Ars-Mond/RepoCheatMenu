@@ -17,6 +17,7 @@
 | `game/world.rs` | main-thread logic: status, object pools, menu commands, camera, ESP collection, chams, laser | `game_hooks.cpp` (`EventSystem.Update`, loop hooks, `Parse*`) |
 | `game/state.rs` | data exchanged with the UI: game snapshot, ESP frame, command queue | `Context` fields and triple buffers in `cheat.h` |
 | `game/pack.rs` | packing valuables onto the extraction platform: measuring colliders, the zone, staged teleports, re-packing what rolled off | none |
+| `game/aimbot.rs` | aimbot for ranged weapons (camera or weapon turning, target choice, wall check) and no recoil | none |
 | `packing.rs` | game-independent 2.5D heightmap packer used by `game/pack.rs` | none |
 | `hook.rs` | MinHook wrapper | `safetyhook` |
 | `input.rs` | cursor and keyboard hooks, menu toggling on the window thread | `win_hooks.cpp` |

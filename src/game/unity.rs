@@ -292,6 +292,7 @@ mono_class! {
         method get_child = (c"GetChild", Params(1));
         method get_rotation = (c"get_rotation", Params(0));
         method transform_point = (c"TransformPoint", Signature("UnityEngine.Vector3(UnityEngine.Vector3)"));
+        method is_child_of_method = (c"IsChildOf", Params(1));
     }
 }
 
@@ -392,6 +393,7 @@ mono_class! {
         method get_linear_velocity = (c"get_linearVelocity", Params(0));
         method set_linear_velocity = (c"set_linearVelocity", Params(1));
         method set_angular_velocity = (c"set_angularVelocity", Params(1));
+        method get_position = (c"get_position", Params(0));
     }
 }
 
@@ -410,9 +412,17 @@ mono_class! {
 }
 
 mono_class! {
+    /// `UnityEngine.LayerMask`.
+    pub(crate) struct LayerMask in layer_mask = (c"UnityEngine.CoreModule", c"UnityEngine", c"LayerMask") {
+        method name_to_layer = (c"NameToLayer", Params(1));
+    }
+}
+
+mono_class! {
     /// `UnityEngine.Physics`.
     pub(crate) struct Physics in physics = (c"UnityEngine.PhysicsModule", c"UnityEngine", c"Physics") {
         method sphere_cast_all = (c"SphereCastAll", Signature("UnityEngine.RaycastHit[](UnityEngine.Vector3,System.Single,UnityEngine.Vector3,System.Single,System.Int32)"));
+        method raycast_all_method = (c"RaycastAll", Signature("UnityEngine.RaycastHit[](UnityEngine.Vector3,UnityEngine.Vector3,System.Single,System.Int32,UnityEngine.QueryTriggerInteraction)"));
         method raycast = (c"Raycast", Signature("System.Boolean(UnityEngine.Vector3,UnityEngine.Vector3,UnityEngine.RaycastHit&,System.Single,System.Int32,UnityEngine.QueryTriggerInteraction)"));
     }
 }
@@ -550,6 +560,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         Rigidbody::resolve(),
         Mesh::resolve(),
         MeshFilter::resolve(),
+        LayerMask::resolve(),
         Physics::resolve(),
         RaycastHitClass::resolve(),
         Renderer::resolve(),
@@ -1039,6 +1050,22 @@ impl Transform {
         get_value(self.0, Self::get_rotation(), "Transform.rotation")
     }
 
+    /// `Transform.IsChildOf`: whether this transform is `parent` or one of its descendants.
+    pub(crate) fn is_child_of(self, parent: Transform) -> CallResult<bool> {
+        let transform = require(self.0, "Transform")?;
+        let parent = require(parent.0, "Transform")?;
+        // SAFETY: attached thread; `IsChildOf` is `bool (Transform, Transform)`.
+        let value = unsafe {
+            call_thunk!(
+                Self::is_child_of_method(),
+                "Transform.IsChildOf",
+                fn(ObjPtr, ObjPtr) -> MonoBool,
+                (transform, parent)
+            )
+        }?;
+        Ok(value != 0)
+    }
+
     /// `Transform.TransformPoint`: a point from local into world space, with position, rotation and scale.
     pub(crate) fn point_to_world(self, local: Vector3) -> CallResult<Vector3> {
         let transform = require(self.0, "Transform")?;
@@ -1142,6 +1169,11 @@ impl Rigidbody {
         )
     }
 
+    /// `Rigidbody.position`.
+    pub(crate) fn position(body: ObjPtr) -> CallResult<Vector3> {
+        get_value(body, Self::get_position(), "Rigidbody.position")
+    }
+
     /// Clears the linear and angular velocity.
     pub(crate) fn stop(body: ObjPtr) -> CallResult<()> {
         set_vector3(
@@ -1159,7 +1191,61 @@ impl Rigidbody {
     }
 }
 
+impl LayerMask {
+    /// `1 << LayerMask.NameToLayer(name)`, or `0` for an unknown layer.
+    pub(crate) fn bit_of(name: &str) -> CallResult<i32> {
+        let name = require(crate::mono::new_string(name), "layer name")?;
+        // SAFETY: attached thread; `NameToLayer` is static `int (string)`.
+        let layer = unsafe {
+            call_thunk!(
+                Self::name_to_layer(),
+                "LayerMask.NameToLayer",
+                fn(ObjPtr) -> i32,
+                (name)
+            )
+        }?;
+        Ok(if (0..32).contains(&layer) {
+            1 << layer
+        } else {
+            0
+        })
+    }
+}
+
 impl Physics {
+    /// `Physics.RaycastAll(origin, direction, maxDistance, layerMask, QueryTriggerInteraction.Ignore)`: every hit along the ray, nearest first.
+    pub(crate) fn raycast_all(
+        origin: Vector3,
+        direction: Vector3,
+        max_distance: f32,
+        layer_mask: i32,
+    ) -> CallResult<Vec<RaycastHit>> {
+        /// `QueryTriggerInteraction.Ignore`.
+        const IGNORE_TRIGGERS: i32 = 1;
+        let origin = boxed_vector3(origin);
+        let direction = boxed_vector3(direction);
+        // SAFETY: attached thread; the overload was selected by its exact managed signature.
+        let array = unsafe {
+            call_thunk!(
+                Self::raycast_all_method(),
+                "Physics.RaycastAll",
+                fn(*const Boxed<Vector3>, *const Boxed<Vector3>, f32, i32, i32) -> ObjPtr,
+                (
+                    origin.as_ptr(),
+                    direction.as_ptr(),
+                    max_distance,
+                    layer_mask,
+                    IGNORE_TRIGGERS
+                )
+            )
+        }?;
+        // SAFETY: the thunk returned null or a live `RaycastHit[]`, copied before any managed code runs.
+        let mut hits = unsafe { crate::mono::array_slice::<RaycastHit>(array) }.to_vec();
+        // Unity does not order the hits.
+        hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        Ok(hits)
+    }
+
     /// `Physics.SphereCastAll(origin, radius, direction, maxDistance, layerMask)`; returns the `RaycastHit[]` array object.
     pub(crate) fn sphere_cast(
         origin: Vector3,

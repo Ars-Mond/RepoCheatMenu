@@ -44,12 +44,13 @@ const VK_ESCAPE: i32 = 0x1B;
 const VK_FIRST_KEYBOARD: i32 = 0x08;
 
 /// Tabs in the order of the original menu.
-const TABS: [(Text, &str); 9] = [
+const TABS: [(Text, &str); 10] = [
     (Text::TabStats, "stats"),
     (Text::TabEntities, "entities"),
     (Text::TabVision, "vision"),
     (Text::TabValuables, "valuables"),
     (Text::TabItems, "items"),
+    (Text::TabAimbot, "aimbot"),
     (Text::TabLevel, "level"),
     (Text::TabMisc, "misc"),
     (Text::TabCosmetics, "cosmetics"),
@@ -65,6 +66,8 @@ enum HotkeyTarget {
     FreezeExtraction,
     /// Toggles the free camera.
     Freecam,
+    /// Held to aim; unlike the toggles it may be a mouse button.
+    Aimbot,
 }
 
 /// Whether `hotkey` went down since the previous poll; `was_down` keeps the state between polls. Hotkey `0` means none.
@@ -112,6 +115,10 @@ pub(crate) struct Menu {
     backups_listed: Option<Instant>,
     selected_backup: usize,
     backup_status: Option<(String, Instant)>,
+    /// Enemy type picked in the aimbot's list of available types.
+    aim_type_selected: Option<String>,
+    /// Row picked in the aimbot's target order.
+    aim_order_selected: Option<usize>,
 }
 
 impl Menu {
@@ -147,6 +154,8 @@ impl Menu {
             backups_listed: None,
             selected_backup: 0,
             backup_status: None,
+            aim_type_selected: None,
+            aim_order_selected: None,
         };
         menu.refresh_profiles();
         menu
@@ -241,7 +250,15 @@ impl Menu {
         }
         let mut app = settings::app();
         let modifiers = input::held_modifiers();
-        let pressed = (VK_FIRST_KEYBOARD..=0xFE)
+        let mouse: &[i32] = if target == HotkeyTarget::Aimbot {
+            &input::TRACKED_MOUSE_BUTTONS
+        } else {
+            &[]
+        };
+        let pressed = mouse
+            .iter()
+            .copied()
+            .chain(VK_FIRST_KEYBOARD..=0xFE)
             .filter(|&vk| !input::is_modifier_key(vk))
             .map(|vk| vk | modifiers)
             .filter(|&hotkey| target == HotkeyTarget::Menu || hotkey != app.menu_key)
@@ -249,7 +266,11 @@ impl Menu {
         let Some(vk) = pressed else {
             return;
         };
-        for key in [&mut app.freeze_extraction_key, &mut app.freecam_key] {
+        for key in [
+            &mut app.freeze_extraction_key,
+            &mut app.freecam_key,
+            &mut app.aimbot_key,
+        ] {
             if *key == vk {
                 *key = 0;
             }
@@ -268,6 +289,7 @@ impl Menu {
                 app.freecam_key = vk;
                 self.freecam_key_was_down = true;
             }
+            HotkeyTarget::Aimbot => app.aimbot_key = vk,
         }
         settings::set_app(app);
         save_app_settings();
@@ -429,9 +451,10 @@ impl ImguiRenderLoop for Menu {
                         2 => tabs::vision(self, &mut ctx),
                         3 => tabs::valuables(self, &mut ctx),
                         4 => tabs::items(self, &mut ctx),
-                        5 => tabs::level(&mut ctx),
-                        6 => tabs::misc(self, &mut ctx),
-                        7 => tabs::cosmetics(self, &mut ctx),
+                        5 => tabs::aimbot(self, &mut ctx),
+                        6 => tabs::level(&mut ctx),
+                        7 => tabs::misc(self, &mut ctx),
+                        8 => tabs::cosmetics(self, &mut ctx),
                         _ => tabs::settings(self, &mut ctx),
                     }
                 }
@@ -476,6 +499,13 @@ fn modifier_prefix(hotkey: i32) -> String {
 
 /// Returns a human-readable name of a virtual key, e.g. `~` or `F5`.
 fn key_name(vk: i32) -> String {
+    if let Some(index) = input::TRACKED_MOUSE_BUTTONS
+        .iter()
+        .position(|&button| button == vk)
+    {
+        // The buttons are listed in order: right is mouse 2, middle is mouse 3, the side buttons are 4 and 5.
+        return format!("Mouse{}", index + 2);
+    }
     let fallback = || format!("VK 0x{vk:02X}");
     let Ok(code) = u32::try_from(vk) else {
         return fallback();

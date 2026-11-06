@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use hudhook::imgui::{ItemHoveredFlags, StyleColor, TreeNodeFlags, Ui};
+use hudhook::imgui::{Direction, ItemHoveredFlags, StyleColor, TreeNodeFlags, Ui};
 
 use super::lang::Text;
 use super::{HotkeyTarget, Menu, hotkey_name, save_app_settings};
@@ -16,7 +16,8 @@ use crate::game::state::{
     take_backup_result,
 };
 use crate::settings::{
-    self, BoxSpawn, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes,
+    self, AIM_DISTANCE_RANGE, AIM_FOV_RANGE, AIM_SMOOTH_RANGE, AimMode, AimPriority, AimTarget,
+    BoxSpawn, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes,
     GRAB_STRENGTH_RANGE, Language,
 };
 use crate::{backup, config, input};
@@ -795,6 +796,7 @@ fn toggle_hotkey_field(app: &mut settings::AppSettings, target: HotkeyTarget) ->
     match target {
         HotkeyTarget::FreezeExtraction => Some(&mut app.freeze_extraction_key),
         HotkeyTarget::Freecam => Some(&mut app.freecam_key),
+        HotkeyTarget::Aimbot => Some(&mut app.aimbot_key),
         HotkeyTarget::Menu => None,
     }
 }
@@ -827,6 +829,277 @@ fn toggle_hotkey(ctx: &TabContext<'_>, menu: &mut Menu, target: HotkeyTarget, hi
             save_app_settings();
         }
         ctx.tooltip(Text::ClearHotkey);
+    }
+}
+
+fn aim_mode_label(mode: AimMode) -> Text {
+    match mode {
+        AimMode::Camera => Text::AimModeCamera,
+        AimMode::Weapon => Text::AimModeWeapon,
+        AimMode::Rotate => Text::AimModeRotate,
+    }
+}
+
+fn aim_target_label(target: AimTarget) -> Text {
+    match target {
+        AimTarget::Nearest => Text::TargetNearest,
+        AimTarget::MostHealth => Text::TargetMostHealth,
+        AimTarget::Custom => Text::TargetCustom,
+    }
+}
+
+/// A combo over `all` labelled `label`; returns the picked value.
+fn enum_combo<T: Copy + PartialEq>(
+    ctx: &TabContext<'_>,
+    label: Text,
+    all: &[T],
+    value: T,
+    name: impl Fn(T) -> Text,
+) -> T {
+    let names: Vec<&str> = all.iter().map(|v| ctx.t(name(*v))).collect();
+    let mut index = all.iter().position(|v| *v == value).unwrap_or(0);
+    if ctx.ui.combo_simple_string(ctx.t(label), &mut index, &names) {
+        if let Some(&picked) = all.get(index) {
+            return picked;
+        }
+    }
+    value
+}
+
+/// "Aimbot": aiming at enemies with ranged weapons, and the custom target order.
+pub(super) fn aimbot(menu: &mut Menu, ctx: &mut TabContext<'_>) {
+    split(
+        ctx,
+        menu,
+        |ctx, menu| {
+            let ui = ctx.ui;
+            if !ctx.section(Text::Aimbot) {
+                return;
+            }
+            let mut aim = ctx.cheat.aimbot;
+            ui.checkbox(ctx.t(Text::AimbotEnable), &mut aim.enabled);
+            ctx.tooltip(Text::AimbotEnableHint);
+            ui.text(format!("{}:", ctx.t(Text::AimKey)));
+            ui.same_line();
+            toggle_hotkey(ctx, menu, HotkeyTarget::Aimbot, Text::AimKeyHint);
+            // Clients are offered only the modes that work for them.
+            let modes: Vec<AimMode> = AimMode::ALL
+                .into_iter()
+                .filter(|mode| !(ctx.view.is_client && mode.host_only()))
+                .collect();
+            aim.mode = enum_combo(ctx, Text::AimMode, &modes, aim.mode, aim_mode_label);
+            ctx.tooltip(Text::AimModeHint);
+            aim.target = enum_combo(
+                ctx,
+                Text::AimTargetLabel,
+                &AimTarget::ALL,
+                aim.target,
+                aim_target_label,
+            );
+            ctx.tooltip(Text::AimTargetHint);
+            let display = format!("{}°", aim.fov);
+            ctx.slider(
+                Text::AimFov,
+                *AIM_FOV_RANGE.start(),
+                *AIM_FOV_RANGE.end(),
+                &mut aim.fov,
+                &display,
+            );
+            ctx.tooltip(Text::AimFovHint);
+            ui.checkbox(ctx.t(Text::ShowAimFov), &mut aim.show_fov);
+            aim_distance(ctx, &mut aim);
+            {
+                // Only the camera mode is smoothed by the menu; the weapon modes are smoothed by the game physics.
+                let _disabled = ui.begin_disabled(aim.mode != AimMode::Camera);
+                let display = aim.smooth.to_string();
+                ctx.slider(
+                    Text::AimSmooth,
+                    *AIM_SMOOTH_RANGE.start(),
+                    *AIM_SMOOTH_RANGE.end(),
+                    &mut aim.smooth,
+                    &display,
+                );
+            }
+            ctx.tooltip(Text::AimSmoothHint);
+            ui.checkbox(ctx.t(Text::AimVisibleOnly), &mut aim.visible_only);
+            ctx.tooltip(Text::AimVisibleOnlyHint);
+            ui.checkbox(ctx.t(Text::NoRecoil), &mut aim.no_recoil);
+            ctx.tooltip(Text::NoRecoilHint);
+            ctx.cheat.aimbot = aim;
+        },
+        aim_order,
+    );
+}
+
+/// The weapon range and the optional distance limit; the slider and its notes show only while the limit is on.
+fn aim_distance(ctx: &TabContext<'_>, aim: &mut settings::AimbotSettings) {
+    let ui = ctx.ui;
+    let range = ctx.view.gun_range;
+    let shown = range.map_or_else(
+        || "-".to_owned(),
+        |range| format!("{range:.0} {}", ctx.t(Text::Meters)),
+    );
+    ui.text(format!("{}: {shown}", ctx.t(Text::GunRange)));
+    ctx.tooltip(Text::GunRangeHint);
+    ui.checkbox(ctx.t(Text::LimitDistance), &mut aim.limit_distance);
+    ctx.tooltip(Text::LimitDistanceHint);
+    if !aim.limit_distance {
+        return;
+    }
+    let display = format!("{} {}", aim.max_distance, ctx.t(Text::Meters));
+    ctx.slider(
+        Text::MaxDistance,
+        *AIM_DISTANCE_RANGE.start(),
+        *AIM_DISTANCE_RANGE.end(),
+        &mut aim.max_distance,
+        &display,
+    );
+    // The setting is clamped to 5..=300, so the conversion is exact.
+    if range.is_some_and(|range| aim.max_distance as f32 > range) {
+        ui.text_colored([1.0, 0.75, 0.2, 1.0], ctx.t(Text::BeyondGunRange));
+    }
+}
+
+/// The custom target order: available enemy types on the left, the aiming order on the right, moved between them with arrow buttons.
+fn aim_order(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    if !ctx.section(Text::AimOrder) {
+        return;
+    }
+    ui.text_disabled(ctx.t(Text::AimOrderHint));
+    let mut order = settings::aim_priority();
+    let available: Vec<&String> = ctx
+        .view
+        .enemy_types
+        .iter()
+        .filter(|name| !order.iter().any(|entry| entry.name == **name))
+        .collect();
+    if menu
+        .aim_type_selected
+        .as_ref()
+        .is_some_and(|name| !available.contains(&name))
+    {
+        menu.aim_type_selected = None;
+    }
+    if menu
+        .aim_order_selected
+        .is_some_and(|row| row >= order.len())
+    {
+        menu.aim_order_selected = None;
+    }
+
+    let style = ui.clone_style();
+    let spacing = style.item_spacing[0];
+    let buttons = ui.frame_height() + spacing;
+    let width = ((ui.content_region_avail()[0] - buttons - spacing) / 2.0).max(60.0);
+    let height = ui.content_region_avail()[1].max(160.0);
+
+    ui.group(|| {
+        ui.text(ctx.t(Text::EnemyTypes));
+        ui.child_window("##aim_types")
+            .size([width, height - ui.frame_height_with_spacing()])
+            .border(true)
+            .build(|| {
+                if available.is_empty() && order.is_empty() {
+                    ui.text_disabled(ctx.t(Text::AimTypesEmpty));
+                }
+                for name in &available {
+                    let selected = menu.aim_type_selected.as_ref() == Some(*name);
+                    if ui
+                        .selectable_config(format!("{name}###aim_type_{name}"))
+                        .selected(selected)
+                        .build()
+                    {
+                        menu.aim_type_selected = Some((*name).clone());
+                    }
+                }
+            });
+    });
+    ui.same_line();
+
+    let mut changed = false;
+    ui.group(|| {
+        // Lines the buttons up with the lists below their captions.
+        ui.dummy([0.0, ui.frame_height_with_spacing() + ui.text_line_height()]);
+        let add = menu.aim_type_selected.is_some();
+        let picked = menu.aim_order_selected;
+        let button = |id: &str, direction: Direction, enabled: bool| {
+            let _disabled = ui.begin_disabled(!enabled);
+            ui.arrow_button(id, direction)
+        };
+        if button("##aim_add", Direction::Right, add) {
+            if let Some(name) = menu.aim_type_selected.take() {
+                order.push(AimPriority {
+                    name,
+                    enabled: true,
+                });
+                menu.aim_order_selected = Some(order.len() - 1);
+                changed = true;
+            }
+        }
+        ctx.tooltip(Text::AimAdd);
+        if button("##aim_remove", Direction::Left, picked.is_some()) {
+            if let Some(row) = picked.filter(|&row| row < order.len()) {
+                let entry = order.remove(row);
+                menu.aim_type_selected = Some(entry.name);
+                menu.aim_order_selected = None;
+                changed = true;
+            }
+        }
+        ctx.tooltip(Text::AimRemove);
+        if button("##aim_up", Direction::Up, picked.is_some_and(|row| row > 0)) {
+            if let Some(row) = picked.filter(|&row| row > 0 && row < order.len()) {
+                order.swap(row, row - 1);
+                menu.aim_order_selected = Some(row - 1);
+                changed = true;
+            }
+        }
+        ctx.tooltip(Text::AimUp);
+        if button(
+            "##aim_down",
+            Direction::Down,
+            picked.is_some_and(|row| row + 1 < order.len()),
+        ) {
+            if let Some(row) = picked.filter(|&row| row + 1 < order.len()) {
+                order.swap(row, row + 1);
+                menu.aim_order_selected = Some(row + 1);
+                changed = true;
+            }
+        }
+        ctx.tooltip(Text::AimDown);
+    });
+    ui.same_line();
+
+    ui.group(|| {
+        ui.text(ctx.t(Text::AimQueue));
+        ui.child_window("##aim_queue")
+            .size([0.0, height - ui.frame_height_with_spacing()])
+            .border(true)
+            .build(|| {
+                for (row, entry) in order.iter_mut().enumerate() {
+                    if ui.checkbox(format!("###aim_on_{row}"), &mut entry.enabled) {
+                        changed = true;
+                    }
+                    ui.same_line();
+                    let label = format!("{}. {}###aim_row_{row}", row + 1, entry.name);
+                    let color = if entry.enabled {
+                        ui.style_color(StyleColor::Text)
+                    } else {
+                        ui.style_color(StyleColor::TextDisabled)
+                    };
+                    let _color = ui.push_style_color(StyleColor::Text, color);
+                    if ui
+                        .selectable_config(label)
+                        .selected(menu.aim_order_selected == Some(row))
+                        .build()
+                    {
+                        menu.aim_order_selected = Some(row);
+                    }
+                }
+            });
+    });
+    if changed {
+        settings::set_aim_priority(order);
     }
 }
 

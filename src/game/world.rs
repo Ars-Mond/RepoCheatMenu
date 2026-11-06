@@ -57,7 +57,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Logs an error once until a different one occurs, so a persistent failure does not flood the log every frame.
-fn report(context: &str, error: CallError) {
+pub(crate) fn report(context: &str, error: CallError) {
     static LAST: Mutex<Option<String>> = Mutex::new(None);
     let message = format!("{context}: {error}");
     let mut last = lock(&LAST);
@@ -253,6 +253,8 @@ fn use_item(toggle: ItemToggle, view: unity::PhotonView) -> CallResult<()> {
 /// Spawnable objects collected from the game, with names for the UI.
 struct Pools {
     enemies: Vec<(String, ObjectId)>,
+    /// Every enemy type the level can spawn, as `EnemyParent.enemyName`, for the aimbot target list.
+    enemy_types: Vec<String>,
     items: Vec<(String, ObjectId)>,
     valuables: Vec<(String, ObjectId)>,
     valuables_level: ObjectId,
@@ -268,6 +270,7 @@ struct LevelBan {
 
 static POOLS: Mutex<Pools> = Mutex::new(Pools {
     enemies: Vec::new(),
+    enemy_types: Vec::new(),
     items: Vec::new(),
     valuables: Vec::new(),
     valuables_level: 0,
@@ -276,10 +279,11 @@ static POOLS: Mutex<Pools> = Mutex::new(Pools {
 
 /// Fills the pools that are still empty and adds the valuables of a newly generated level.
 fn update_pools() {
-    let (need_enemies, need_items, need_levels, valuables_level) = {
+    let (need_enemies, need_types, need_items, need_levels, valuables_level) = {
         let pools = lock(&POOLS);
         (
             pools.enemies.is_empty(),
+            pools.enemy_types.is_empty(),
             pools.items.is_empty(),
             pools.levels.is_empty(),
             pools.valuables_level,
@@ -290,6 +294,12 @@ fn update_pools() {
         let enemies = parse_enemies();
         if !enemies.is_empty() {
             lock(&POOLS).enemies = enemies;
+        }
+    }
+    if need_types {
+        let types = parse_enemy_types();
+        if !types.is_empty() {
+            lock(&POOLS).enemy_types = types;
         }
     }
     if need_items {
@@ -372,6 +382,51 @@ fn parse_enemies() -> Vec<(String, ObjectId)> {
     }
     enemies.sort_by(|a, b| a.0.cmp(&b.0));
     enemies
+}
+
+/// Names of every enemy type in the enemy director's spawn groups, read from `EnemyParent.enemyName` of their prefabs, sorted.
+///
+/// Unlike [`parse_enemies`], groups of small enemies are kept: they can be aimed at like any other.
+fn parse_enemy_types() -> Vec<String> {
+    // SAFETY: the static field address was resolved at startup.
+    let Some(director) = (unsafe { read_static(EnemyDirector::instance()) }).non_null() else {
+        return Vec::new();
+    };
+    // SAFETY: `director` is live; the lists hold EnemySetup objects.
+    let setups: Vec<EnemySetup> = unsafe {
+        [
+            director.enemies_difficulty1(),
+            director.enemies_difficulty2(),
+            director.enemies_difficulty3(),
+        ]
+        .into_iter()
+        .flat_map(|field| list::<EnemySetup>(read(field)))
+        .collect()
+    };
+    let mut names = std::collections::BTreeSet::new();
+    for setup in setups.into_iter().filter(|s| !s.0.is_null()) {
+        // SAFETY: `setup` is live; its spawn list holds PrefabRef objects.
+        for prefab in unsafe { list::<PrefabRef>(read(setup.spawn_objects())) } {
+            let name = (|| -> CallResult<Option<String>> {
+                let object = prefab.prefab()?;
+                let Some(parent) =
+                    EnemyParent(object.component(EnemyParent::type_object())?).non_null()
+                else {
+                    return Ok(None);
+                };
+                // SAFETY: `parent` is a live component of the prefab.
+                Ok(unsafe { string_field(parent.enemy_name()) })
+            })();
+            match name {
+                Ok(Some(name)) if !name.is_empty() => {
+                    names.insert(name);
+                }
+                Ok(_) => {}
+                Err(error) => report("enemy types", error),
+            }
+        }
+    }
+    names.into_iter().collect()
 }
 
 fn parse_items() -> Vec<(String, ObjectId)> {
@@ -547,6 +602,13 @@ pub(crate) fn on_post_late_update() {
     } else {
         pack::cancel();
     }
+    if in_game() {
+        if let Err(error) = super::aimbot::tick(&cheat) {
+            report("aimbot", error);
+        }
+    } else {
+        super::aimbot::reset();
+    }
     state::publish_view(build_view());
 
     if let Err(error) = apply_box_spawn(cheat.cosmetics.box_spawn) {
@@ -619,6 +681,7 @@ fn esp_enabled(cheat: &CheatSettings) -> bool {
         || cheat.valuables.esp_mode.markers()
         || cheat.extraction.esp
         || cheat.extraction.show_pack_zone
+        || cheat.aimbot.enabled && cheat.aimbot.show_fov
         || cheat.truck.esp
         || cheat.cosmetics.esp_mode.markers()
 }
@@ -1409,6 +1472,7 @@ fn build_view() -> GameView {
     {
         let pools = lock(&POOLS);
         view.enemy_names = pools.enemies.iter().map(|e| e.0.clone()).collect();
+        view.enemy_types.clone_from(&pools.enemy_types);
         view.item_names = pools.items.iter().map(|i| i.0.clone()).collect();
         view.valuable_names = pools.valuables.iter().map(|v| v.0.clone()).collect();
         view.levels = pools
@@ -1431,6 +1495,7 @@ fn build_view() -> GameView {
             .map(|director| flag(read(director.extraction_point_active())));
         view.truck_available = !read_static(TruckSafetySpawnPoint::instance()).0.is_null();
         view.pack = pack::view();
+        view.gun_range = super::aimbot::last_gun_range();
         if let Some(stats) = read_static(StatsManager::instance()).non_null() {
             view.currency = call_thunk!(
                 StatsManager::get_run_stat_currency(),
@@ -2069,10 +2134,18 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
         collect_cosmetic_boxes(&projector, cheat.cosmetics.esp_mode.into(), &mut markers)?;
     }
 
+    let fov_circle = if cheat.aimbot.enabled && cheat.aimbot.show_fov {
+        // The setting is clamped to 2..=180, so the conversion is exact.
+        super::aimbot::fov_radius(cheat.aimbot.fov as f32, camera.fov()?, projector.screen[1])
+    } else {
+        None
+    };
+
     markers.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(EspFrame {
         screen: projector.screen,
         markers: markers.into_iter().map(|(_, marker)| marker).collect(),
+        fov_circle,
     })
 }
 

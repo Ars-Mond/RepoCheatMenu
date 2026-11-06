@@ -138,6 +138,67 @@ impl BoxSpawn {
 }
 
 /// Declares a profile table: a `Copy` struct with `#[serde(default)]`, a `DEFAULT` constant and a matching `Default` impl.
+/// How the aimbot turns toward its target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AimMode {
+    /// Turns the camera; the game then points the held weapon where the player looks. Works on clients too.
+    #[default]
+    Camera,
+    /// Turns only the held weapon, which the game rotates physically toward its aim; host only.
+    Weapon,
+    /// Turns only the held weapon through the game's own "rotate object" control, which every player has; the game freezes the camera while an object is rotated.
+    Rotate,
+}
+
+impl AimMode {
+    pub(crate) const ALL: [AimMode; 3] = [AimMode::Camera, AimMode::Weapon, AimMode::Rotate];
+
+    /// Whether the mode needs the host.
+    pub(crate) fn host_only(self) -> bool {
+        self == AimMode::Weapon
+    }
+}
+
+/// Which enemy the aimbot picks among those inside its field of view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AimTarget {
+    /// The closest enemy.
+    #[default]
+    Nearest,
+    /// The enemy with the most health left.
+    MostHealth,
+    /// Enemy types of the custom list, in its order; other types are ignored.
+    Custom,
+}
+
+impl AimTarget {
+    pub(crate) const ALL: [AimTarget; 3] =
+        [AimTarget::Nearest, AimTarget::MostHealth, AimTarget::Custom];
+}
+
+/// Valid range of the aimbot field of view in degrees: the full angle of the cone around the crosshair.
+pub(crate) const AIM_FOV_RANGE: std::ops::RangeInclusive<i32> = 2..=180;
+/// Valid range of the aimbot smoothing; 0 turns instantly.
+pub(crate) const AIM_SMOOTH_RANGE: std::ops::RangeInclusive<i32> = 0..=20;
+/// Valid range of the aimbot maximum distance in meters.
+pub(crate) const AIM_DISTANCE_RANGE: std::ops::RangeInclusive<i32> = 5..=300;
+
+/// One entry of the aimbot's custom target list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AimPriority {
+    /// Enemy type, as `EnemyParent.enemyName`.
+    pub(crate) name: String,
+    /// Unchecked entries stay in the list but are never targeted.
+    #[serde(default = "enabled_by_default")]
+    pub(crate) enabled: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
 macro_rules! settings_table {
     (
         $(#[$attr:meta])*
@@ -326,6 +387,29 @@ settings_table! {
 }
 
 settings_table! {
+    /// `[aimbot]` table of a profile. The custom target order is stored next to it, see [`aim_priority`].
+    AimbotSettings {
+        enabled: bool = false,
+        mode: AimMode = AimMode::Camera,
+        /// Full angle of the cone around the crosshair that enemies must be inside, in degrees.
+        fov: i32 = 30,
+        /// Outlines the field of view on screen.
+        show_fov: bool = false,
+        /// Camera turn smoothing, see [`AIM_SMOOTH_RANGE`]; the weapon mode is smoothed by the game physics.
+        smooth: i32 = 4,
+        target: AimTarget = AimTarget::Nearest,
+        /// Skips enemies that a shot from the muzzle would not reach.
+        visible_only: bool = true,
+        /// Removes the push of a shot on the weapon (host only) and the camera shake.
+        no_recoil: bool = false,
+        /// Uses [`AimbotSettings::max_distance`] instead of the range of the held weapon.
+        limit_distance: bool = false,
+        /// Maximum distance to a target in meters, see [`AIM_DISTANCE_RANGE`]; bullets still fly no farther than the weapon range.
+        max_distance: i32 = 50,
+    }
+}
+
+settings_table! {
     /// `[saves]` table of a profile.
     SaveSettings {
         /// Lifts the game limit of 10 save files when starting a new game.
@@ -364,6 +448,7 @@ pub(crate) struct CheatSettings {
     pub(crate) items: ItemSettings,
     pub(crate) truck: TruckSettings,
     pub(crate) saves: SaveSettings,
+    pub(crate) aimbot: AimbotSettings,
     pub(crate) cosmetics: CosmeticSettings,
 }
 
@@ -383,6 +468,7 @@ impl CheatSettings {
         items: ItemSettings::DEFAULT,
         truck: TruckSettings::DEFAULT,
         saves: SaveSettings::DEFAULT,
+        aimbot: AimbotSettings::DEFAULT,
         cosmetics: CosmeticSettings::DEFAULT,
     };
 
@@ -402,6 +488,18 @@ impl CheatSettings {
             .grab
             .strength
             .clamp(*GRAB_STRENGTH_RANGE.start(), *GRAB_STRENGTH_RANGE.end());
+        self.aimbot.fov = self
+            .aimbot
+            .fov
+            .clamp(*AIM_FOV_RANGE.start(), *AIM_FOV_RANGE.end());
+        self.aimbot.smooth = self
+            .aimbot
+            .smooth
+            .clamp(*AIM_SMOOTH_RANGE.start(), *AIM_SMOOTH_RANGE.end());
+        self.aimbot.max_distance = self
+            .aimbot
+            .max_distance
+            .clamp(*AIM_DISTANCE_RANGE.start(), *AIM_DISTANCE_RANGE.end());
         self
     }
 
@@ -414,6 +512,9 @@ impl CheatSettings {
         self.grab.high_strength = false;
         self.items.inf_battery = false;
         self.cosmetics.box_spawn = BoxSpawn::Normal;
+        if self.aimbot.mode.host_only() {
+            self.aimbot.mode = AimMode::Camera;
+        }
         self
     }
 }
@@ -526,6 +627,8 @@ settings_table! {
         freeze_extraction_key: i32 = 0,
         /// Hotkey that toggles the free camera; `0` means none. Never equal to `menu_key` or `freeze_extraction_key`.
         freecam_key: i32 = 0,
+        /// Key that must be held for the aimbot to aim; `0` means it aims whenever a ranged weapon is held. May be a mouse button other than the left one.
+        aimbot_key: i32 = 0,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
     }
@@ -541,7 +644,11 @@ impl AppSettings {
             self.menu_key = DEFAULT_MENU_KEY;
         }
         let mut taken = vec![self.menu_key];
-        for key in [&mut self.freeze_extraction_key, &mut self.freecam_key] {
+        for key in [
+            &mut self.freeze_extraction_key,
+            &mut self.freecam_key,
+            &mut self.aimbot_key,
+        ] {
             if !is_valid_hotkey(*key) || taken.contains(key) {
                 *key = 0;
             } else {
@@ -556,6 +663,7 @@ impl AppSettings {
 
 static CHEAT: RwLock<CheatSettings> = RwLock::new(CheatSettings::DEFAULT);
 static APP: RwLock<AppSettings> = RwLock::new(AppSettings::DEFAULT);
+static AIM_PRIORITY: RwLock<Vec<AimPriority>> = RwLock::new(Vec::new());
 
 /// Whether the menu is open. Written on the window thread, read everywhere.
 pub(crate) static MENU_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -581,6 +689,23 @@ pub(crate) fn app() -> AppSettings {
 /// Replaces the app preferences; invalid values are corrected.
 pub(crate) fn set_app(value: AppSettings) {
     *APP.write().unwrap_or_else(PoisonError::into_inner) = value.validated();
+}
+
+/// Returns the aimbot's custom target order, first priority first.
+///
+/// It is part of the profile but lives outside [`CheatSettings`], which is `Copy`.
+pub(crate) fn aim_priority() -> Vec<AimPriority> {
+    AIM_PRIORITY
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Replaces the aimbot's custom target order; empty names and repeated types are dropped.
+pub(crate) fn set_aim_priority(mut value: Vec<AimPriority>) {
+    let mut seen = std::collections::HashSet::new();
+    value.retain(|entry| !entry.name.is_empty() && seen.insert(entry.name.clone()));
+    *AIM_PRIORITY.write().unwrap_or_else(PoisonError::into_inner) = value;
 }
 
 #[cfg(test)]
