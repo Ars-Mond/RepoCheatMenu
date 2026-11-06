@@ -305,10 +305,19 @@ fn save_app_settings() {
 
 impl ImguiRenderLoop for Menu {
     fn initialize<'a>(&'a mut self, ctx: &mut Context, render_context: &'a mut dyn RenderContext) {
-        let rgba = esp::white_rgba(esp::EXTRACTION_ICON_MASK);
-        match render_context.load_texture(&rgba, esp::ICON_MASK_SIZE, esp::ICON_MASK_SIZE) {
-            Ok(texture) => self.icons.extraction = Some(texture),
-            Err(e) => crate::log_warn!("failed to load the extraction icon: {e:?}"),
+        for (name, mask, slot) in [
+            (
+                "extraction",
+                esp::EXTRACTION_ICON_MASK,
+                &mut self.icons.extraction,
+            ),
+            ("truck", esp::TRUCK_ICON_MASK, &mut self.icons.truck),
+        ] {
+            let rgba = esp::white_rgba(mask);
+            match render_context.load_texture(&rgba, esp::ICON_MASK_SIZE, esp::ICON_MASK_SIZE) {
+                Ok(texture) => *slot = Some(texture),
+                Err(e) => crate::log_warn!("failed to load the {name} icon: {e:?}"),
+            }
         }
 
         ctx.set_ini_filename(None::<PathBuf>);

@@ -2051,13 +2051,15 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
             &mut markers,
         )?;
     }
-    if cheat.extraction.esp {
+    // The shop has an extraction point and a truck of its own, which are of no use there.
+    let shop = SemiFunc::is_shop()?;
+    if cheat.extraction.esp && !shop {
         collect_extraction_points(&projector, cheat.extraction.freeze, &mut markers)?;
     }
-    if cheat.truck.esp {
+    if cheat.truck.esp && !shop {
         collect_truck(&projector, &mut markers)?;
     }
-    if cheat.extraction.show_pack_zone {
+    if cheat.extraction.show_pack_zone && !shop {
         collect_pack_zone(&projector, &mut markers)?;
     }
     if cheat.players.esp_mode.markers() {

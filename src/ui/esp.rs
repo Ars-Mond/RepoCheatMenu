@@ -41,10 +41,19 @@ pub(super) const EXTRACTION_ICON_MASK: &[u8] = include_bytes!(concat!(
     "/resources/icons/extraction.alpha"
 ));
 
+/// Side of the truck icon on screen in pixels.
+const TRUCK_ICON_SIZE: f32 = 22.0;
+/// Truck icon: the mask of `resources/icons/truck.svg` rasterized like [`EXTRACTION_ICON_MASK`].
+pub(super) const TRUCK_ICON_MASK: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/resources/icons/truck.alpha"
+));
+
 /// Textures of the ESP icons, `None` where loading failed so the marker falls back to plain shapes.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Icons {
     pub(super) extraction: Option<TextureId>,
+    pub(super) truck: Option<TextureId>,
 }
 
 /// Expands an alpha mask into white RGBA pixels, the format textures are loaded in.
@@ -267,15 +276,21 @@ impl Painter<'_> {
                 }
             }
             EspMarker::Truck { pos } => {
-                let [x, y] = self.point(*pos);
-                self.list
-                    .add_rect([x - 8.0, y - 5.0], [x + 8.0, y + 5.0], BLACK)
-                    .filled(true)
-                    .build();
-                self.list
-                    .add_rect([x - 6.0, y - 3.0], [x + 6.0, y + 3.0], colors.truck)
-                    .filled(true)
-                    .build();
+                let center = self.point(*pos);
+                match self.icons.truck {
+                    Some(texture) => self.icon(texture, center, TRUCK_ICON_SIZE, colors.truck),
+                    None => {
+                        let [x, y] = center;
+                        self.list
+                            .add_rect([x - 8.0, y - 5.0], [x + 8.0, y + 5.0], BLACK)
+                            .filled(true)
+                            .build();
+                        self.list
+                            .add_rect([x - 6.0, y - 3.0], [x + 6.0, y + 3.0], colors.truck)
+                            .filled(true)
+                            .build();
+                    }
+                }
             }
             EspMarker::CosmeticBox {
                 pos,
@@ -523,9 +538,11 @@ mod tests {
     #[test]
     fn extraction_icon_is_a_square_mask() {
         let side = usize::try_from(ICON_MASK_SIZE).expect("icon size fits usize");
-        assert_eq!(EXTRACTION_ICON_MASK.len(), side * side);
-        // The icon must not be blank or fully opaque.
-        assert!(EXTRACTION_ICON_MASK.contains(&0) && EXTRACTION_ICON_MASK.contains(&u8::MAX));
+        for mask in [EXTRACTION_ICON_MASK, TRUCK_ICON_MASK] {
+            assert_eq!(mask.len(), side * side);
+            // An icon must not be blank or fully opaque.
+            assert!(mask.contains(&0) && mask.contains(&u8::MAX));
+        }
     }
 
     #[test]

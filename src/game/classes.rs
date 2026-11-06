@@ -137,6 +137,7 @@ mono_class! {
         method layer_mask_get_vision_obstruct = (c"LayerMaskGetVisionObstruct", Params(0));
         method player_get_name = (c"PlayerGetName", Params(1));
         method run_is_level = (c"RunIsLevel", Params(0));
+        method run_is_shop = (c"RunIsShop", Params(0));
     }
 }
 
@@ -721,6 +722,11 @@ impl SemiFunc {
     /// `SemiFunc.RunIsLevel()`: a regular level, not the lobby, the shop or a menu.
     pub(crate) fn is_level() -> CallResult<bool> {
         Self::flag(Self::run_is_level())
+    }
+
+    /// `SemiFunc.RunIsShop()`: the shop between levels.
+    pub(crate) fn is_shop() -> CallResult<bool> {
+        Self::flag(Self::run_is_shop())
     }
 
     /// `SemiFunc.IsMultiplayer()`.

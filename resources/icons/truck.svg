@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <mask id="truck">
+    <rect x="3" y="15" width="35" height="27" fill="#ffffff"/>
+    <polygon points="40,23 52,23 60,33 60,42 40,42" fill="#ffffff"/>
+    <polygon points="43,26 50.5,26 56,32.5 43,32.5" fill="#000000"/>
+    <circle cx="15" cy="46" r="9" fill="#000000"/>
+    <circle cx="50" cy="46" r="9" fill="#000000"/>
+    <circle cx="15" cy="46" r="6.5" fill="#ffffff"/>
+    <circle cx="50" cy="46" r="6.5" fill="#ffffff"/>
+    <circle cx="15" cy="46" r="2.5" fill="#000000"/>
+    <circle cx="50" cy="46" r="2.5" fill="#000000"/>
+  </mask>
+  <rect width="64" height="64" fill="#ffffff" mask="url(#truck)"/>
+</svg>
