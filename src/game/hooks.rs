@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::classes::{
     EnemyRigidbody, ExtractionPoint, ExtractionState, FlashlightController, ItemBattery, ItemGun,
-    ItemHealthPack, ItemUpgrade, PhysGrabObject, PhysGrabObjectImpactDetector, PhysGrabber,
-    PlayerAvatar, PlayerAvatarVisuals, PlayerController, PlayerHealth, PlayerTumble, RunManager,
-    SpectateCamera, ValuableDirector, read, read_static, write,
+    ItemHealthPack, ItemUpgrade, MenuPageSaves, PhysGrabObject, PhysGrabObjectImpactDetector,
+    PhysGrabber, PlayerAvatar, PlayerAvatarVisuals, PlayerController, PlayerHealth, PlayerTumble,
+    RunManager, SpectateCamera, ValuableDirector, read, read_static, write,
 };
 use super::player_loop::LoopFunctions;
 use super::unity::{Camera, CommandBuffer, Light, Physics, PostProcessLayer};
@@ -46,6 +46,7 @@ type HeadEnergyFn = unsafe extern "C" fn(SpectateCamera);
 type EnemyFixedUpdateFn = unsafe extern "C" fn(EnemyRigidbody);
 type CosmeticLoopsFn = unsafe extern "C" fn(ValuableDirector) -> i32;
 type StateSetFn = unsafe extern "C" fn(ExtractionPoint, i32);
+type NewGameFn = unsafe extern "C" fn(MenuPageSaves);
 type LoopFn = unsafe extern "C" fn();
 
 static PLAYER_HEALTH_HURT: Hook = Hook::new("PlayerHealth.Hurt");
@@ -73,6 +74,7 @@ static HEAD_ENERGY: Hook = Hook::new("SpectateCamera.HeadEnergyLogic");
 static ENEMY_FIXED_UPDATE: Hook = Hook::new("EnemyRigidbody.FixedUpdate");
 static COSMETIC_LOOPS: Hook = Hook::new("ValuableDirector.CosmeticWorldObjectLevelLoopsClampedGet");
 static EXTRACTION_STATE_SET: Hook = Hook::new("ExtractionPoint.StateSet");
+static NEW_GAME: Hook = Hook::new("MenuPageSaves.OnNewGame");
 static LOOP_SCRIPT_UPDATE: Hook = Hook::new("PlayerLoop.ScriptRunBehaviourUpdate");
 static LOOP_FRAME_STARTED: Hook = Hook::new("PlayerLoop.PlayerSendFrameStarted");
 static LOOP_PRESENT_AFTER_DRAW: Hook = Hook::new("PlayerLoop.PresentAfterDraw");
@@ -225,6 +227,11 @@ pub(crate) fn install(loops: &LoopFunctions) -> Result<(), HookError> {
             EXTRACTION_STATE_SET,
             ExtractionPoint::state_set().native(),
             hooked_state_set as StateSetFn
+        );
+        hook!(
+            NEW_GAME,
+            MenuPageSaves::on_new_game().native(),
+            hooked_new_game as NewGameFn
         );
         hook!(
             LOOP_SCRIPT_UPDATE,
@@ -667,6 +674,16 @@ unsafe extern "C" fn hooked_state_set(this: ExtractionPoint, state: i32) {
     }
     // SAFETY: installed hook; `StateSetFn` is the signature of the target.
     unsafe { EXTRACTION_STATE_SET.original::<StateSetFn>()(this, state) }
+}
+
+/// The only save limit of the game is the check at the start of `OnNewGame`, which is skipped when `maxSaveFiles` is not positive.
+unsafe extern "C" fn hooked_new_game(this: MenuPageSaves) {
+    if settings::cheat().saves.unlimited && !this.0.is_null() {
+        // SAFETY: `this` is live.
+        unsafe { write(this.max_save_files(), 0) };
+    }
+    // SAFETY: installed hook; `NewGameFn` is the signature of the target.
+    unsafe { NEW_GAME.original::<NewGameFn>()(this) }
 }
 
 unsafe extern "C" fn hooked_script_update() {

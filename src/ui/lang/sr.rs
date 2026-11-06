@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "КАМИОН",
     teleport_truck: "Телепортуј се у камион",
+    saves: "САЧУВАНЕ ИГРЕ",
+    unlimited_saves: "Без ограничења сачуваних игара",
+    unlimited_saves_hint: "Дозвољава нову игру и када игра већ има највише 10 сачуваних игара",
     cosmetics: "КОЗМЕТИКА",
     unlock_all: "Откључај све",
     reset_cosmetic: "Ресетуј колекцију",

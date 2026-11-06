@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "PLAUSTRUM",
     teleport_truck: "Ad plaustrum transire",
+    saves: "SERVATA",
+    unlimited_saves: "Sine fine servatorum",
+    unlimited_saves_hint: "Novum ludum incipere sinit, etiam cum ludus iam maximum decem servatorum habet",
     cosmetics: "ORNATUS",
     unlock_all: "Omnia reserare",
     reset_cosmetic: "Collectionem restituere",

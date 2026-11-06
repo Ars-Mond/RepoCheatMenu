@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "트럭",
     teleport_truck: "트럭으로 순간이동",
+    saves: "저장 파일",
+    unlimited_saves: "저장 파일 개수 제한 없음",
+    unlimited_saves_hint: "저장 파일이 최대치인 10개에 도달해도 새 게임을 시작할 수 있습니다",
     cosmetics: "꾸미기",
     unlock_all: "모두 잠금 해제",
     reset_cosmetic: "컬렉션 초기화",

@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "TRUCK",
     teleport_truck: "Teleport to truck",
+    saves: "SAVE FILES",
+    unlimited_saves: "No save file limit",
+    unlimited_saves_hint: "Lets you start a new game when the game already holds its maximum of 10 save files",
     cosmetics: "COSMETICS",
     unlock_all: "Unlock all",
     reset_cosmetic: "Reset collection",

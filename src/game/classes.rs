@@ -498,6 +498,14 @@ mono_class! {
 }
 
 mono_class! {
+    /// `MenuPageSaves`: the save file list of the main menu.
+    pub(crate) struct MenuPageSaves in menu_page_saves = (ASM, c"", c"MenuPageSaves") {
+        field max_save_files: i32 = c"maxSaveFiles";
+        method on_new_game = (c"OnNewGame", Params(0));
+    }
+}
+
+mono_class! {
     /// `TruckSafetySpawnPoint`.
     pub(crate) struct TruckSafetySpawnPoint in truck_safety_spawn_point = (ASM, c"", c"TruckSafetySpawnPoint") {
         static instance: TruckSafetySpawnPoint = c"instance";
@@ -651,6 +659,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         NotValuableObject::resolve(),
         RoundDirector::resolve(),
         TruckSafetySpawnPoint::resolve(),
+        MenuPageSaves::resolve(),
         PlayerDeathHead::resolve(),
         MetaManager::resolve(),
         Map::resolve(),

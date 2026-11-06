@@ -326,6 +326,14 @@ settings_table! {
 }
 
 settings_table! {
+    /// `[saves]` table of a profile.
+    SaveSettings {
+        /// Lifts the game limit of 10 save files when starting a new game.
+        unlimited: bool = false,
+    }
+}
+
+settings_table! {
     /// `[cosmetics]` table of a profile.
     CosmeticSettings {
         /// How cosmetic boxes are shown through walls; colored by rarity.
@@ -355,6 +363,7 @@ pub(crate) struct CheatSettings {
     pub(crate) extraction: ExtractionSettings,
     pub(crate) items: ItemSettings,
     pub(crate) truck: TruckSettings,
+    pub(crate) saves: SaveSettings,
     pub(crate) cosmetics: CosmeticSettings,
 }
 
@@ -373,6 +382,7 @@ impl CheatSettings {
         extraction: ExtractionSettings::DEFAULT,
         items: ItemSettings::DEFAULT,
         truck: TruckSettings::DEFAULT,
+        saves: SaveSettings::DEFAULT,
         cosmetics: CosmeticSettings::DEFAULT,
     };
 

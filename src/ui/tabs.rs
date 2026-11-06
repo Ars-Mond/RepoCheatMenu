@@ -830,7 +830,7 @@ fn toggle_hotkey(ctx: &TabContext<'_>, menu: &mut Menu, target: HotkeyTarget, hi
     }
 }
 
-/// "Miscellaneous": truck and currency.
+/// "Miscellaneous": truck, save files and currency.
 pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
@@ -844,6 +844,10 @@ pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                 if ctx.wide_button(ctx.t(Text::TeleportTruck), can_teleport) {
                     push_command(Command::TeleportToTruck);
                 }
+            }
+            if ctx.section(Text::Saves) {
+                ui.checkbox(ctx.t(Text::UnlimitedSaves), &mut ctx.cheat.saves.unlimited);
+                ctx.tooltip(Text::UnlimitedSavesHint);
             }
         },
         |ctx, menu| {

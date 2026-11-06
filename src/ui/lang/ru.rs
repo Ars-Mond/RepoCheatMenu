@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "ФУРГОН",
     teleport_truck: "Телепортироваться в фургон",
+    saves: "СОХРАНЕНИЯ",
+    unlimited_saves: "Без лимита сохранений",
+    unlimited_saves_hint: "Позволяет начать новую игру, когда в игре уже есть максимум в 10 сохранений",
     cosmetics: "КОСМЕТИКА",
     unlock_all: "Открыть все",
     reset_cosmetic: "Сбросить коллекцию",

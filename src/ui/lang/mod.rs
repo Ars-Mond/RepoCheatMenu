@@ -225,6 +225,9 @@ texts! {
 
     Truck => truck,
     TeleportTruck => teleport_truck,
+    Saves => saves,
+    UnlimitedSaves => unlimited_saves,
+    UnlimitedSavesHint => unlimited_saves_hint,
     Cosmetics => cosmetics,
     UnlockAll => unlock_all,
     ResetCosmetic => reset_cosmetic,

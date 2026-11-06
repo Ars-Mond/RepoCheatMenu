@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "トラック",
     teleport_truck: "トラックへテレポート",
+    saves: "セーブデータ",
+    unlimited_saves: "セーブ数の上限なし",
+    unlimited_saves_hint: "セーブデータが上限の 10 個に達していても新しいゲームを始められます",
     cosmetics: "コスメティック",
     unlock_all: "すべてアンロック",
     reset_cosmetic: "コレクションをリセット",

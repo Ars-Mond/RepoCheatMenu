@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "TRUCK",
     teleport_truck: "Zum Truck teleportieren",
+    saves: "SPIELSTÄNDE",
+    unlimited_saves: "Kein Spielstandlimit",
+    unlimited_saves_hint: "Erlaubt ein neues Spiel, auch wenn das Spiel bereits das Maximum von 10 Spielständen hat",
     cosmetics: "KOSMETIK",
     unlock_all: "Alle freischalten",
     reset_cosmetic: "Sammlung zurücksetzen",

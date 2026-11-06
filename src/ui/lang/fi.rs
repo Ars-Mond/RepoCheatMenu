@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "KUORMA-AUTO",
     teleport_truck: "Teleporttaa kuorma-autoon",
+    saves: "TALLENNUKSET",
+    unlimited_saves: "Ei tallennusrajaa",
+    unlimited_saves_hint: "Sallii uuden pelin aloittamisen, vaikka pelissä on jo enimmäismäärä eli 10 tallennusta",
     cosmetics: "KOSMETIIKKA",
     unlock_all: "Avaa kaikki",
     reset_cosmetic: "Nollaa kokoelma",

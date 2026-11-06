@@ -139,6 +139,9 @@ pub(super) const TEXTS: Translation = Translation {
 
     truck: "卡车",
     teleport_truck: "传送到卡车",
+    saves: "存档",
+    unlimited_saves: "取消存档数量限制",
+    unlimited_saves_hint: "在游戏已有最多 10 个存档时仍可开始新游戏",
     cosmetics: "外观",
     unlock_all: "全部解锁",
     reset_cosmetic: "重置收藏",
