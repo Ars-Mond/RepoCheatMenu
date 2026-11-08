@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use hudhook::imgui::{Direction, ItemHoveredFlags, StyleColor, TreeNodeFlags, Ui};
 
-use super::lang::Text;
+use super::lang::{self, Text};
 use super::{HotkeyTarget, Menu, hotkey_name, save_app_settings};
 use crate::game::state::{
     BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, GameView,
@@ -21,6 +21,72 @@ use crate::settings::{
     GRAB_STRENGTH_RANGE, Language,
 };
 use crate::{backup, config, input};
+
+/// Longest tooltip line, in columns of the monospace interface font.
+const TOOLTIP_LINE_WIDTH: usize = 75;
+
+/// Breaks `text` into lines of at most `width` columns, at spaces, so words are never split.
+///
+/// Chinese, Japanese and Korean characters take two columns and may end a line next to any other character, as their scripts allow; a word longer than a line is kept whole on a line of its own. Existing line breaks are kept.
+fn wrap_hint(text: &str, width: usize) -> String {
+    /// Units that lines are built from: a word, or a single wide character, and whether a space precedes it.
+    struct Unit {
+        text: String,
+        columns: usize,
+        spaced: bool,
+    }
+
+    let mut out = String::with_capacity(text.len() + text.len() / width.max(1));
+    for (index, paragraph) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let mut units: Vec<Unit> = Vec::new();
+        let mut spaced = false;
+        let mut word = String::new();
+        let flush = |word: &mut String, units: &mut Vec<Unit>, spaced: &mut bool| {
+            if !word.is_empty() {
+                let columns = word.chars().count();
+                units.push(Unit {
+                    text: std::mem::take(word),
+                    columns,
+                    spaced: std::mem::take(spaced),
+                });
+            }
+        };
+        for c in paragraph.chars() {
+            if c.is_whitespace() {
+                flush(&mut word, &mut units, &mut spaced);
+                spaced = true;
+            } else if lang::in_base_font(c) {
+                word.push(c);
+            } else {
+                flush(&mut word, &mut units, &mut spaced);
+                units.push(Unit {
+                    text: c.to_string(),
+                    columns: 2,
+                    spaced: std::mem::take(&mut spaced),
+                });
+            }
+        }
+        flush(&mut word, &mut units, &mut spaced);
+
+        let mut line = 0;
+        for unit in units {
+            let gap = usize::from(unit.spaced);
+            if line > 0 && line + gap + unit.columns > width {
+                out.push('\n');
+                line = 0;
+            } else if line > 0 && unit.spaced {
+                out.push(' ');
+                line += 1;
+            }
+            out.push_str(&unit.text);
+            line += unit.columns;
+        }
+    }
+    out
+}
 
 /// Share of the column width given to sliders and other labelled widgets; the rest is left for the label.
 const ITEM_WIDTH_SHARE: f32 = 0.55;
@@ -62,7 +128,8 @@ impl TabContext<'_> {
             .ui
             .is_item_hovered_with_flags(ItemHoveredFlags::ALLOW_WHEN_DISABLED)
         {
-            self.ui.tooltip_text(self.t(hint));
+            self.ui
+                .tooltip_text(wrap_hint(self.t(hint), TOOLTIP_LINE_WIDTH));
         }
     }
 
@@ -1816,6 +1883,48 @@ fn settings_profiles(ctx: &mut TabContext<'_>, menu: &mut Menu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Columns a line takes, counting wide characters as two.
+    fn columns(line: &str) -> usize {
+        line.chars()
+            .map(|c| if lang::in_base_font(c) { 1 } else { 2 })
+            .sum()
+    }
+
+    #[test]
+    fn hints_wrap_at_spaces_within_the_width() {
+        let text = "Камера: поворачивает взгляд, а игра направляет оружие туда, куда вы смотрите; работает у всех";
+        let wrapped = wrap_hint(text, 30);
+        assert!(wrapped.lines().all(|line| columns(line) <= 30), "{wrapped}");
+        assert!(
+            wrapped
+                .lines()
+                .all(|line| !line.starts_with(' ') && !line.ends_with(' '))
+        );
+        assert_eq!(wrapped.replace('\n', " "), text);
+    }
+
+    #[test]
+    fn long_words_and_breaks_are_kept() {
+        assert_eq!(
+            wrap_hint("a supercalifragilistic b", 10),
+            "a\nsupercalifragilistic\nb"
+        );
+        assert_eq!(wrap_hint("one\ntwo three", 20), "one\ntwo three");
+        assert_eq!(wrap_hint("short", 75), "short");
+    }
+
+    #[test]
+    fn wide_characters_take_two_columns_and_break_anywhere() {
+        let wrapped = wrap_hint("镜头：转动视角，游戏会把武器指向你看的地方", 10);
+        assert!(wrapped.lines().all(|line| columns(line) <= 10), "{wrapped}");
+        assert_eq!(
+            wrapped.replace('\n', ""),
+            "镜头：转动视角，游戏会把武器指向你看的地方"
+        );
+        // A Latin word next to wide characters stays whole.
+        assert_eq!(wrap_hint("使用 Mouse4 键", 8), "使用\nMouse4\n键");
+    }
 
     fn info(name: &str, type_name: &str, rarity: usize, stage: CosmeticStage) -> CosmeticInfo {
         CosmeticInfo {
