@@ -1,3 +1,7 @@
+> [!WARNING]
+> My GitHub account was temporarily suspended for 4-5 weeks. So that GitHub's automated checks are not triggered by `version.dll` again, GitHub Actions are disabled for now and no new releases are published on GitHub.
+> If you came here from GitHub, please use the mirror of this repository on Codeberg: [codeberg.org/Ars_Mond/RepoCheatMenu](https://codeberg.org/Ars_Mond/RepoCheatMenu). New versions are released there: [releases](https://codeberg.org/Ars_Mond/RepoCheatMenu/releases).
+
 # RepoCheatMenu
 
 **English** | [Русский](README.ru.md)
@@ -33,7 +37,11 @@ Its output is `target/x86_64-pc-windows-msvc/release-min/version.dll`.
 
 ## Releases
 
-The `Build and release` workflow (`.github/workflows/build.yml`) runs only on version tags, so ordinary commits do not spend GitHub Actions minutes. It can also be started manually from the Actions tab to build the DLL without publishing a release. To publish a release:
+Releases are published on Codeberg. The `Release` workflow (`.forgejo/workflows/release.yml`) runs on Codeberg's Forgejo Actions on version tags: it verifies the tag and creates the release with its name and notes, but does not build anything, because Codeberg's hosted runners are Linux only. The DLLs are built locally (`cargo build --release` and `cargo build --profile release-min`) and attached to the release by hand. If a release for the tag already exists, the workflow updates its name and notes and keeps its files.
+
+The GitHub workflow `Build and release` (`.github/workflows/build.yml`) builds the DLLs on a Windows runner and attaches them itself; GitHub Actions are disabled for now, see the notice at the top. It runs only on version tags, so ordinary commits do not spend GitHub Actions minutes, and can also be started manually from the Actions tab to build the DLL without publishing a release.
+
+To publish a release:
 
 1. Set `version` in `Cargo.toml` (for example, `0.2.0`). If the game was updated, also put the game version the mod was tested with into `REPO_VERSION` (for example, `0.5.0`). Commit both to `master`.
 2. Push a matching tag:

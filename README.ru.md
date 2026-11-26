@@ -1,3 +1,7 @@
+> [!WARNING]
+> Мой аккаунт на GitHub был временно заблокирован на 4-5 недель. Чтобы автоматические проверки GitHub снова не сработали на файл `version.dll`, GitHub Actions пока отключены, и новые релизы на GitHub не публикуются.
+> Если вы пришли с GitHub, переходите на зеркало этого репозитория на Codeberg: [codeberg.org/Ars_Mond/RepoCheatMenu](https://codeberg.org/Ars_Mond/RepoCheatMenu). Новые версии выходят там: [релизы](https://codeberg.org/Ars_Mond/RepoCheatMenu/releases).
+
 # RepoCheatMenu
 
 [English](README.md) | **Русский**
@@ -33,7 +37,11 @@ cargo build --profile release-min
 
 ## Релизы
 
-Workflow `Build and release` (`.github/workflows/build.yml`) запускается только по тегу версии, поэтому обычные коммиты не тратят минуты GitHub Actions. Его также можно запустить вручную во вкладке Actions: тогда DLL собирается без публикации релиза. Чтобы выпустить релиз:
+Релизы публикуются на Codeberg. Workflow `Release` (`.forgejo/workflows/release.yml`) запускается в Forgejo Actions на Codeberg по тегу версии: проверяет тег и создаёт релиз с названием и описанием, но ничего не собирает, потому что раннеры Codeberg работают только на Linux. DLL собираются локально (`cargo build --release` и `cargo build --profile release-min`) и прикладываются к релизу вручную. Если релиз для тега уже существует, workflow обновляет его название и описание, а файлы оставляет.
+
+Workflow `Build and release` для GitHub (`.github/workflows/build.yml`) собирает DLL на Windows-раннере и сам прикладывает их к релизу; GitHub Actions пока отключены, см. уведомление в начале. Он запускается только по тегу версии, поэтому обычные коммиты не тратят минуты GitHub Actions, и его можно запустить вручную во вкладке Actions: тогда DLL собирается без публикации релиза.
+
+Чтобы выпустить релиз:
 
 1. Указать `version` в `Cargo.toml` (например, `0.2.0`). Если игра обновилась, записать в `REPO_VERSION` версию игры, с которой мод проверен (например, `0.5.0`). Закоммитить оба файла в `master`.
 2. Отправить тег с той же версией:
