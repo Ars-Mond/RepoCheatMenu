@@ -1,0 +1,127 @@
+name: Release
+
+# Codeberg (Forgejo Actions) counterpart of .github/workflows/build.yml, without the build.
+# Codeberg's hosted runners are Linux only and limited in time, so the DLLs are built locally and attached to the release by hand.
+# On a tag of the form vMAJOR.MINOR.PATCH the tag is verified exactly as on GitHub, and a release with the same name and notes is created.
+# If a release for the tag already exists (for example, created by hand to upload the files first), its name and notes are updated and its files are kept.
+# Forgejo reads .forgejo/workflows instead of .github/workflows when this directory exists, so the GitHub workflow never runs here.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+jobs:
+  release:
+    name: Verify tag and publish release
+    runs-on: codeberg-tiny
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history is needed to verify that the tag belongs to master and to list the commits since the previous release.
+          fetch-depth: 0
+
+      - name: Read versions and verify tag
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+
+          if [[ ! -f REPO_VERSION ]]; then
+            echo "::error::REPO_VERSION file is missing"
+            exit 1
+          fi
+          repo_version="$(tr -d '[:space:]' < REPO_VERSION)"
+          repo_version="${repo_version#v}"
+          if [[ ! "$repo_version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::REPO_VERSION must contain a version such as 0.5.0, got '$repo_version'"
+            exit 1
+          fi
+          mod_version="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')"
+
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$tag' does not match vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::Tag '$tag' points to a commit that is not on master"
+            exit 1
+          fi
+          if [[ "v$mod_version" != "$tag" ]]; then
+            echo "::error::Tag '$tag' does not match Cargo.toml version '$mod_version'"
+            exit 1
+          fi
+
+          echo "Mod version : $mod_version"
+          echo "REPO version: $repo_version"
+          {
+            echo "REPO_VERSION_VALUE=$repo_version"
+            echo "RELEASE_NAME=RepoCheatMenu v$mod_version for REPO v$repo_version"
+          } >> "$GITHUB_ENV"
+
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+
+          # The previous release is the newest other v* tag; without one, the whole history is listed.
+          previous="$(git tag --sort=-creatordate --list 'v*' | grep -vxF "$tag" | head -n 1 || true)"
+          if [[ -n "$previous" ]]; then
+            range="$previous..$GITHUB_SHA"
+            header="Changes since $previous"
+          else
+            range="$GITHUB_SHA"
+            header="Initial release"
+          fi
+          changes="$(git log "$range" --no-merges --pretty=format:'- %s (%h)')"
+          if [[ -z "$changes" ]]; then
+            changes="_No changes since the previous release._"
+          fi
+
+          {
+            echo "## Built for REPO v$REPO_VERSION_VALUE"
+            echo
+            echo "Put \`version.dll\` next to \`REPO.exe\` to load the mod. Other game versions may not work."
+            echo
+            echo "## Downloads"
+            echo
+            echo "| File | Description |"
+            echo "|---|---|"
+            echo "| \`version.dll\` | Standard build. |"
+            echo "| \`version.min.dll\` | The same mod built with size optimizations (\`release-min\` profile): a smaller file, with no functional differences. |"
+            echo
+            echo "> [!IMPORTANT]"
+            echo "> \`version.min.dll\` must be renamed to \`version.dll\` (remove \`.min\`) before it is placed in the game folder, otherwise the game will not load it."
+            echo
+            echo "Use only one of the two files. Each has a matching \`.sha256\` checksum."
+            echo
+            echo "## $header"
+            echo
+            echo "$changes"
+          } > release_notes.md
+          cat release_notes.md
+
+      - name: Create or update release
+        env:
+          # A repository secret RELEASE_TOKEN (an access token with the write:repository scope) is used when the automatic token cannot write releases.
+          TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          api="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}/releases"
+          auth="Authorization: token ${TOKEN}"
+          body="$(jq -n --arg tag "$tag" --arg name "$RELEASE_NAME" --rawfile notes release_notes.md \
+            '{tag_name: $tag, name: $name, body: $notes, draft: false, prerelease: false}')"
+
+          status="$(curl -sS -o existing.json -w '%{http_code}' -H "$auth" "$api/tags/$tag")"
+          if [[ "$status" == "200" ]]; then
+            id="$(jq -r '.id' existing.json)"
+            echo "Updating existing release $id for $tag"
+            curl -sSf -X PATCH -H "$auth" -H 'Content-Type: application/json' -d "$body" "$api/$id" > /dev/null
+          elif [[ "$status" == "404" ]]; then
+            echo "Creating release for $tag"
+            curl -sSf -X POST -H "$auth" -H 'Content-Type: application/json' -d "$body" "$api" > /dev/null
+          else
+            echo "::error::Looking up the release for '$tag' returned HTTP $status"
+            cat existing.json
+            exit 1
+          fi
+          echo "Release '$RELEASE_NAME' is published at ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/$tag"
