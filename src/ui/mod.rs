@@ -70,6 +70,8 @@ enum HotkeyTarget {
     Aimbot,
     /// Toggles the game's cinematic mode.
     Cinematic,
+    /// Discounts the held or last held shop item.
+    Discount,
 }
 
 /// Whether `hotkey` went down since the previous poll; `was_down` keeps the state between polls. Hotkey `0` means none.
@@ -88,6 +90,7 @@ pub(crate) struct Menu {
     freeze_key_was_down: bool,
     freecam_key_was_down: bool,
     cinematic_key_was_down: bool,
+    discount_key_was_down: bool,
     /// Applies the saved window layout, or the default one, on the next frame: set at startup and by "reset window".
     restore_window: bool,
     /// The hotkey that the next key press is assigned to.
@@ -137,6 +140,7 @@ impl Menu {
             freeze_key_was_down: false,
             freecam_key_was_down: false,
             cinematic_key_was_down: false,
+            discount_key_was_down: false,
             restore_window: true,
             capturing: None,
             icons: esp::Icons::default(),
@@ -221,7 +225,7 @@ impl Menu {
         }
     }
 
-    /// Polls the toggle hotkeys: "freeze extraction" (host only), the free camera and the cinematic mode.
+    /// Polls the toggle hotkeys: "freeze extraction" (host only), the free camera, the cinematic mode and the shop discount (host only).
     ///
     /// Presses are ignored while the menu is open and a text field has focus, so typing a letter that happens to be a hotkey does not toggle anything.
     fn poll_toggle_hotkeys(&mut self, typing: bool) {
@@ -229,8 +233,9 @@ impl Menu {
         let freeze = fresh_press(app.freeze_extraction_key, &mut self.freeze_key_was_down);
         let freecam = fresh_press(app.freecam_key, &mut self.freecam_key_was_down);
         let cinematic = fresh_press(app.cinematic_key, &mut self.cinematic_key_was_down);
+        let discount = fresh_press(app.discount_key, &mut self.discount_key_was_down);
         let typing = typing && MENU_VISIBLE.load(Ordering::Acquire);
-        if typing || self.capturing.is_some() || !(freeze || freecam || cinematic) {
+        if typing || self.capturing.is_some() || !(freeze || freecam || cinematic || discount) {
             return;
         }
         let view = state::view();
@@ -245,6 +250,9 @@ impl Menu {
         }
         if let Some(active) = view.cinematic.filter(|_| cinematic) {
             state::push_command(state::Command::SetCinematic(!active));
+        }
+        if discount && !view.is_client {
+            state::push_command(state::Command::DiscountShopItem);
         }
     }
 
@@ -285,6 +293,7 @@ impl Menu {
             &mut app.freecam_key,
             &mut app.aimbot_key,
             &mut app.cinematic_key,
+            &mut app.discount_key,
         ] {
             if *key == vk {
                 *key = 0;
@@ -308,6 +317,10 @@ impl Menu {
             HotkeyTarget::Cinematic => {
                 app.cinematic_key = vk;
                 self.cinematic_key_was_down = true;
+            }
+            HotkeyTarget::Discount => {
+                app.discount_key = vk;
+                self.discount_key_was_down = true;
             }
         }
         settings::set_app(app);

@@ -315,6 +315,8 @@ pub(crate) struct GameView {
     pub(crate) gun_range: Option<f32>,
     /// Whether the game's cinematic mode is on, while a level is played.
     pub(crate) cinematic: Option<bool>,
+    /// The shop item a discount would apply to, in the shop.
+    pub(crate) discount: Option<DiscountView>,
     /// `(current, Photon limit)` of the lobby size, once the game manager exists.
     pub(crate) max_players: Option<(i32, i32)>,
     pub(crate) item_names: Vec<String>,
@@ -466,6 +468,16 @@ pub(crate) struct RadarFrame {
     pub(crate) dots: Vec<RadarDot>,
 }
 
+/// The shop item a discount would apply to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DiscountView {
+    pub(crate) name: String,
+    /// Price in thousands, as the game stores it.
+    pub(crate) value: i32,
+    /// Whether the item is in the local player's hands rather than held last.
+    pub(crate) held: bool,
+}
+
 /// ESP markers of one frame, sorted from the farthest to the nearest so nearer markers are drawn on top.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct EspFrame {
@@ -513,6 +525,8 @@ pub(crate) enum Command {
     SetFreecam(bool),
     /// Turns the game's cinematic mode on or off.
     SetCinematic(bool),
+    /// Lowers the price of the shop item in the local player's hands, or the one held last, by the discount from the settings.
+    DiscountShopItem,
     /// Switches the free camera's movement smoothing.
     SetFreecamSmoothing(bool),
     UnlockAllCosmetics,

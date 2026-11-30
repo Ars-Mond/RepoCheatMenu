@@ -380,8 +380,15 @@ settings_table! {
         esp_mode: EspMode = EspMode::Off,
         /// Maximum item ESP distance in meters, 5..=500.
         esp_distance: i32 = 50,
+        /// Share of the price a shop discount takes, in percent, see [`DISCOUNT_PERCENT_RANGE`].
+        discount_percent: i32 = 50,
+        /// Takes a random share in the shop keeper's range instead of `discount_percent`.
+        discount_random: bool = false,
     }
 }
+
+/// Valid shop discount in percent of the price.
+pub(crate) const DISCOUNT_PERCENT_RANGE: std::ops::RangeInclusive<i32> = 1..=95;
 
 /// Corner of the screen the radar is drawn in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -553,6 +560,10 @@ impl CheatSettings {
         self.vision.fov = self.vision.fov.clamp(60, 140);
         self.valuables.esp_distance = self.valuables.esp_distance.clamp(5, 500);
         self.items.esp_distance = self.items.esp_distance.clamp(5, 500);
+        self.items.discount_percent = self.items.discount_percent.clamp(
+            *DISCOUNT_PERCENT_RANGE.start(),
+            *DISCOUNT_PERCENT_RANGE.end(),
+        );
         self.radar.range = self
             .radar
             .range
@@ -719,6 +730,8 @@ settings_table! {
         aimbot_key: i32 = 0,
         /// Hotkey that toggles the game's cinematic mode; `0` means none.
         cinematic_key: i32 = 0,
+        /// Hotkey that discounts the held or last held shop item; `0` means none.
+        discount_key: i32 = 0,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
         /// Position and size of the menu window, saved when the user moves or resizes it; `None` uses the default layout.
@@ -784,6 +797,7 @@ impl AppSettings {
             &mut self.freecam_key,
             &mut self.aimbot_key,
             &mut self.cinematic_key,
+            &mut self.discount_key,
         ] {
             if !is_valid_hotkey(*key) || taken.contains(key) {
                 *key = 0;

@@ -229,6 +229,9 @@ pub(crate) struct Api {
     array_new: unsafe extern "C" fn(*mut MonoDomain, *mut MonoClass, usize) -> ObjPtr,
     gc_wbarrier_set_arrayref: unsafe extern "C" fn(ObjPtr, *mut c_void, ObjPtr),
     gchandle_new: unsafe extern "C" fn(ObjPtr, MonoBool) -> u32,
+    gchandle_new_weakref: unsafe extern "C" fn(ObjPtr, MonoBool) -> u32,
+    gchandle_get_target: unsafe extern "C" fn(u32) -> ObjPtr,
+    gchandle_free: unsafe extern "C" fn(u32),
 }
 
 // SAFETY: the table only holds addresses of runtime exports, which are immutable and callable from any thread attached to the runtime.
@@ -347,6 +350,9 @@ pub(crate) fn load(module: HMODULE) -> Result<(), MonoError> {
         array_new: resolve!(c"mono_array_new"),
         gc_wbarrier_set_arrayref: resolve!(c"mono_gc_wbarrier_set_arrayref"),
         gchandle_new: resolve!(c"mono_gchandle_new"),
+        gchandle_new_weakref: resolve!(c"mono_gchandle_new_weakref"),
+        gchandle_get_target: resolve!(c"mono_gchandle_get_target"),
+        gchandle_free: resolve!(c"mono_gchandle_free"),
     };
     // A repeated load keeps the first table; both point into the same module.
     let _ = API.set(api);
@@ -992,6 +998,43 @@ pub(crate) unsafe fn pin(object: ObjPtr) {
     if !object.is_null() {
         // SAFETY: forwarded from the caller.
         unsafe { (api().gchandle_new)(object, 0) };
+    }
+}
+
+/// A weak GC handle: refers to a managed object without keeping it alive.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct WeakHandle(u32);
+
+impl WeakHandle {
+    /// Creates a weak handle to `object`, or `None` for null.
+    ///
+    /// # Safety
+    ///
+    /// `object` must be null or a live managed object; must be called on an attached thread.
+    pub(crate) unsafe fn new(object: ObjPtr) -> Option<Self> {
+        if object.is_null() {
+            return None;
+        }
+        // SAFETY: forwarded from the caller.
+        let handle = unsafe { (api().gchandle_new_weakref)(object, 0) };
+        (handle != 0).then_some(Self(handle))
+    }
+
+    /// The object, or null once it was collected.
+    ///
+    /// # Safety
+    ///
+    /// Must be called on an attached thread.
+    pub(crate) unsafe fn target(&self) -> ObjPtr {
+        // SAFETY: the handle stays valid until it is dropped.
+        unsafe { (api().gchandle_get_target)(self.0) }
+    }
+}
+
+impl Drop for WeakHandle {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from `new` and is freed exactly once, here; handles are only created and dropped on the main thread, which is attached.
+        unsafe { (api().gchandle_free)(self.0) };
     }
 }
 

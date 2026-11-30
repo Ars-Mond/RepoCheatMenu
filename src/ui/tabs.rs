@@ -17,8 +17,9 @@ use crate::game::state::{
 };
 use crate::settings::{
     self, AIM_DISTANCE_RANGE, AIM_FOV_RANGE, AIM_SMOOTH_RANGE, AimMode, AimPriority, AimTarget,
-    BoxSpawn, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes,
-    GRAB_STRENGTH_RANGE, Language, MAX_PLAYERS_RANGE, RADAR_RANGE, RADAR_SIZE, RadarCorner,
+    BoxSpawn, CheatSettings, DISCOUNT_PERCENT_RANGE, ESP_TEXT_SIZE_RANGE, EspColors, EspMode,
+    EspTextSizes, GRAB_STRENGTH_RANGE, Language, MAX_PLAYERS_RANGE, RADAR_RANGE, RADAR_SIZE,
+    RadarCorner,
 };
 use crate::{backup, config, input};
 
@@ -937,6 +938,9 @@ pub(super) fn items(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                 );
                 ctx.cheat.items = items;
             }
+            if ctx.section(Text::DiscountHeader) {
+                shop_discount(ctx, menu);
+            }
             if !ctx.section(Text::SpawnHeader) {
                 return;
             }
@@ -953,6 +957,51 @@ pub(super) fn items(menu: &mut Menu, ctx: &mut TabContext<'_>) {
             ctx.tooltip(Text::AvailableIfHost);
         },
     );
+}
+
+/// The shop discount: the item it applies to, the discount size, and the button with its hotkey.
+fn shop_discount(ctx: &mut TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    match &ctx.view.discount {
+        Some(target) => {
+            let whose = if target.held {
+                Text::DiscountHeld
+            } else {
+                Text::DiscountLast
+            };
+            ui.text(format!(
+                "{}: {} (${}K)",
+                ctx.t(whose),
+                target.name,
+                target.value
+            ));
+        }
+        None => ui.text_disabled(ctx.t(Text::DiscountNone)),
+    }
+    let mut items = ctx.cheat.items;
+    ui.checkbox(ctx.t(Text::DiscountRandom), &mut items.discount_random);
+    if !items.discount_random {
+        let display = format!("{}%", items.discount_percent);
+        ctx.slider(
+            Text::DiscountPercent,
+            *DISCOUNT_PERCENT_RANGE.start(),
+            *DISCOUNT_PERCENT_RANGE.end(),
+            &mut items.discount_percent,
+            &display,
+        );
+    }
+    ctx.cheat.items = items;
+    {
+        let enabled = ctx.host_in_game() && ctx.view.discount.is_some();
+        let _disabled = ui.begin_disabled(!enabled);
+        if ui.button(ctx.t(Text::DiscountButton)) {
+            push_command(Command::DiscountShopItem);
+        }
+    }
+    ctx.tooltip(Text::DiscountHint);
+    ui.same_line();
+    let _disabled = ui.begin_disabled(ctx.view.is_client);
+    toggle_hotkey(ctx, menu, HotkeyTarget::Discount, Text::DiscountHotkeyHint);
 }
 
 /// "Level": level counter, next level and the map filter.
@@ -1056,6 +1105,7 @@ fn toggle_hotkey_field(app: &mut settings::AppSettings, target: HotkeyTarget) ->
         HotkeyTarget::Freecam => Some(&mut app.freecam_key),
         HotkeyTarget::Aimbot => Some(&mut app.aimbot_key),
         HotkeyTarget::Cinematic => Some(&mut app.cinematic_key),
+        HotkeyTarget::Discount => Some(&mut app.discount_key),
         HotkeyTarget::Menu => None,
     }
 }

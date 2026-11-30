@@ -109,6 +109,31 @@ mono_class! {
         field item: Item = c"item";
         field phys_grab_object: PhysGrabObject = c"physGrabObject";
         field shop_item: MonoBool = c"shopItem";
+        field value: i32 = c"value";
+        method value_discount = (c"ValueDiscount", Params(2));
+    }
+}
+
+mono_class! {
+    /// `ShopKeeperItemReaction`: remembers how the shop keeper reacted to an item.
+    pub(crate) struct ShopKeeperItemReaction in shop_keeper_item_reaction = (ASM, c"", c"ShopKeeperItemReaction") {
+        method get_or_add = (c"GetOrAdd", Params(1));
+        method discount_set = (c"DiscountSet", Params(0));
+    }
+}
+
+mono_class! {
+    /// `WorldSpaceUIParent`: floating texts in the world, such as lost value.
+    pub(crate) struct WorldSpaceUIParent in world_space_ui_parent = (ASM, c"", c"WorldSpaceUIParent") {
+        static instance: WorldSpaceUIParent = c"instance";
+        method value_lost_create = (c"ValueLostCreate", Params(3));
+    }
+}
+
+mono_class! {
+    /// `WorldSpaceUIValueLost.Style`: how a floating value text looks.
+    pub(crate) struct ValueLostStyle in value_lost_style = (ASM, c"", c"WorldSpaceUIValueLost/Style") {
+        literal discount = c"Discount";
     }
 }
 
@@ -770,6 +795,9 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         RecordingDirector::resolve(),
         GameManager::resolve(),
         ItemManager::resolve(),
+        ShopKeeperItemReaction::resolve(),
+        WorldSpaceUIParent::resolve(),
+        ValueLostStyle::resolve(),
         MapObject::resolve(),
         DirtFinderMapFloor::resolve(),
         DirtFinderMapWall::resolve(),

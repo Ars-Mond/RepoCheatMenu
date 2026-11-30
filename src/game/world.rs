@@ -556,7 +556,7 @@ pub(crate) fn pick_run_level(run: RunManager) -> Option<Level> {
 }
 
 /// xorshift64* generator seeded from the clock; enough for picking a level.
-fn next_random() -> u64 {
+pub(crate) fn next_random() -> u64 {
     static STATE: AtomicU64 = AtomicU64::new(0);
     let mut x = STATE.load(Ordering::Relaxed);
     if x == 0 {
@@ -607,7 +607,15 @@ pub(crate) fn on_post_late_update() {
         if let Err(error) = super::aimbot::tick(&cheat) {
             report("aimbot", error);
         }
+        if matches!(SemiFunc::is_shop(), Ok(true)) {
+            if let Err(error) = super::discount::tick() {
+                report("discount", error);
+            }
+        } else {
+            super::discount::reset();
+        }
     } else {
+        super::discount::reset();
         super::aimbot::reset();
         super::radar::reset();
     }
@@ -837,6 +845,11 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
         Command::TeleportToTruck => teleport_to_truck(),
         Command::RevealMap if in_game() => reveal_map(),
         Command::SetCinematic(active) if in_game() => set_cinematic(active),
+        Command::DiscountShopItem if host && in_game() => {
+            // The top 24 bits fit an f32 exactly, giving a uniform value in [0, 1).
+            let unit = (next_random() >> 40) as f32 / (1u64 << 24) as f32;
+            super::discount::apply(super::discount::fraction(settings::cheat().items, unit))
+        }
         Command::SetFreecam(enabled) => set_freecam(enabled),
         Command::SetFreecamSmoothing(enabled) => set_freecam_smoothing(enabled),
         Command::UnlockAllCosmetics => {
@@ -1627,6 +1640,7 @@ fn build_view() -> GameView {
         view.pack = pack::view();
         view.gun_range = super::aimbot::last_gun_range();
         view.cinematic = in_game().then(|| !read_static(RecordingDirector::instance()).0.is_null());
+        view.discount = super::discount::view();
         view.max_players = read_static(GameManager::instance())
             .non_null()
             .map(|manager| {
@@ -1651,7 +1665,6 @@ fn build_view() -> GameView {
     view
 }
 
-/// Whether [`apply_no_aggro`] added the local player to the current `EnemyDirector.debugNoVision`, so turning the option off removes only its own entry.
 /// Turns the game's cinematic mode on or off, as its `/cinematic` command does.
 ///
 /// While `RecordingDirector` exists the game hides its HUD, the flashlight and the camera animation and lights the player; it ends the mode itself in the lobby menu. The menu overlay of the mod is drawn separately and stays.
@@ -1707,6 +1720,7 @@ fn apply_max_players(cheat: &CheatSettings) -> CallResult<()> {
     }
 }
 
+/// Whether [`apply_no_aggro`] added the local player to the current `EnemyDirector.debugNoVision`, so turning the option off removes only its own entry.
 static NO_AGGRO_ADDED: AtomicBool = AtomicBool::new(false);
 
 /// Keeps the local player in or out of `EnemyDirector.debugNoVision` according to the "no aggro" option.
