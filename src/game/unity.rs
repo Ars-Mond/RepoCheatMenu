@@ -319,6 +319,7 @@ mono_class! {
         method get_component = (c"GetComponent", Signature("UnityEngine.Component(System.Type)"));
         method add_component = (c"AddComponent", Signature("UnityEngine.Component(System.Type)"));
         method compare_tag = (c"CompareTag", Signature("System.Boolean(System.String)"));
+        method get_active_in_hierarchy = (c"get_activeInHierarchy", Params(0));
     }
 }
 
@@ -802,6 +803,16 @@ impl Transform {
 }
 
 impl GameObject {
+    /// `GameObject.activeInHierarchy`: whether the object and all its parents are active.
+    pub(crate) fn active_in_hierarchy(self) -> CallResult<bool> {
+        get_plain::<MonoBool>(
+            self.0,
+            Self::get_active_in_hierarchy(),
+            "GameObject.activeInHierarchy",
+        )
+        .map(|value| value != 0)
+    }
+
     /// `GameObject.transform`.
     pub(crate) fn transform(self) -> CallResult<Transform> {
         let object = require(self.0, "GameObject")?;

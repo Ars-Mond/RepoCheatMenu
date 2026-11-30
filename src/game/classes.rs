@@ -106,6 +106,17 @@ mono_class! {
     /// `ItemAttributes`.
     pub(crate) struct ItemAttributes in item_attributes = (ASM, c"", c"ItemAttributes") {
         field item_asset_name: ObjPtr = c"itemAssetName";
+        field item: Item = c"item";
+        field phys_grab_object: PhysGrabObject = c"physGrabObject";
+        field shop_item: MonoBool = c"shopItem";
+    }
+}
+
+mono_class! {
+    /// `ItemManager`: the items of the run, including those lying in the level.
+    pub(crate) struct ItemManager in item_manager = (ASM, c"", c"ItemManager") {
+        field spawned_items: ObjPtr = c"spawnedItems";
+        static instance: ItemManager = c"instance";
     }
 }
 
@@ -467,6 +478,7 @@ mono_class! {
     /// `Item`: a shop item description.
     pub(crate) struct Item in item = (ASM, c"", c"Item") {
         field prefab: PrefabRef = c"prefab";
+        field item_name: ObjPtr = c"itemName";
     }
 }
 
@@ -734,6 +746,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         MenuPageSaves::resolve(),
         RecordingDirector::resolve(),
         GameManager::resolve(),
+        ItemManager::resolve(),
         PlayerLocalCamera::resolve(),
         CameraAim::resolve(),
         PlayerDeathHead::resolve(),

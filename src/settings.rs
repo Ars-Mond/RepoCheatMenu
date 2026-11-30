@@ -376,6 +376,10 @@ settings_table! {
         /// Keeps held weapons fully charged; host only.
         inf_battery: bool = false,
         laser: bool = false,
+        /// How items lying in the level are shown through walls.
+        esp_mode: EspMode = EspMode::Off,
+        /// Maximum item ESP distance in meters, 5..=500.
+        esp_distance: i32 = 50,
     }
 }
 
@@ -499,6 +503,7 @@ impl CheatSettings {
         flashlight.angle = flashlight.angle.clamp(60, 120);
         self.vision.fov = self.vision.fov.clamp(60, 140);
         self.valuables.esp_distance = self.valuables.esp_distance.clamp(5, 500);
+        self.items.esp_distance = self.items.esp_distance.clamp(5, 500);
         self.grab.strength = self
             .grab
             .strength
@@ -574,6 +579,9 @@ settings_table! {
         extraction_active: [f32; 4] = [0.0, 1.0, 0.0, 1.0],
         extraction_inactive: [f32; 4] = [1.0, 0.0, 0.0, 1.0],
         truck: [f32; 4] = [0.0, 1.0, 0.0, 1.0],
+        items: [f32; 4] = [0.3, 0.8, 1.0, 1.0],
+        /// Heads of dead players.
+        heads: [f32; 4] = [84.0 / 255.0, 84.0 / 255.0, 84.0 / 255.0, 1.0],
     }
 }
 
@@ -588,6 +596,8 @@ impl EspColors {
             &mut self.extraction_active,
             &mut self.extraction_inactive,
             &mut self.truck,
+            &mut self.items,
+            &mut self.heads,
         ] {
             for channel in color.iter_mut() {
                 *channel = channel.clamp(0.0, 1.0);
@@ -608,6 +618,7 @@ settings_table! {
         valuables: f32 = 13.0,
         /// Cosmetic boxes.
         boxes: f32 = 13.0,
+        items: f32 = 13.0,
     }
 }
 
@@ -621,6 +632,7 @@ impl EspTextSizes {
             (&mut self.players, defaults.players),
             (&mut self.valuables, defaults.valuables),
             (&mut self.boxes, defaults.boxes),
+            (&mut self.items, defaults.items),
         ] {
             *size = if size.is_finite() {
                 size.clamp(*ESP_TEXT_SIZE_RANGE.start(), *ESP_TEXT_SIZE_RANGE.end())

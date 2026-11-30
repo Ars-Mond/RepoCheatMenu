@@ -12,12 +12,13 @@ use super::classes::{
     CosmeticAsset, CosmeticBoxDebug, CosmeticStatus, CosmeticTokenUi, CosmeticTypeAsset,
     CosmeticWorldObject, CosmeticWorldObjectSetup, DebugCommandHandler, Enemy, EnemyDirector,
     EnemyParent, EnemyRigidbody, EnemySetup, EnemySlowMouth, EnemyState, ExtractionPoint,
-    ExtractionState, GameDirector, GameManager, GameState, Item, ItemGun, ItemHealthPack,
-    ItemToggle, ItemUpgrade, Level, LevelGenerator, LevelValuables, Map, MapModule, MenuManager,
-    MenuState, MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth,
-    PlayerHealthGrab, PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager, RecordingDirector,
-    RoundDirector, RunManager, SemiFunc, SpectateCamera, StatsManager, TruckSafetySpawnPoint,
-    ValuableDirector, ValuableObject, read, read_static, write,
+    ExtractionState, GameDirector, GameManager, GameState, Item, ItemAttributes, ItemGun,
+    ItemHealthPack, ItemManager, ItemToggle, ItemUpgrade, Level, LevelGenerator, LevelValuables,
+    Map, MapModule, MenuManager, MenuState, MetaManager, PhysGrabObject,
+    PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth, PlayerHealthGrab, PlayerTumble,
+    PlayerVoiceChat, PrefabRef, PunManager, RecordingDirector, RoundDirector, RunManager, SemiFunc,
+    SpectateCamera, StatsManager, TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read,
+    read_static, write,
 };
 use super::pack;
 use super::state::{
@@ -689,6 +690,7 @@ fn esp_enabled(cheat: &CheatSettings) -> bool {
         || cheat.aimbot.enabled && cheat.aimbot.show_fov
         || cheat.truck.esp
         || cheat.cosmetics.esp_mode.markers()
+        || cheat.items.esp_mode.markers()
 }
 
 fn execute(command: &Command, host: bool) -> CallResult<()> {
@@ -2323,6 +2325,14 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
     if cheat.cosmetics.esp_mode.markers() {
         collect_cosmetic_boxes(&projector, cheat.cosmetics.esp_mode.into(), &mut markers)?;
     }
+    if cheat.items.esp_mode.markers() {
+        collect_items(
+            &projector,
+            cheat.items.esp_mode.into(),
+            cheat.items.esp_distance,
+            &mut markers,
+        )?;
+    }
 
     let fov_circle = if cheat.aimbot.enabled && cheat.aimbot.show_fov {
         // The setting is clamped to 2..=180, so the conversion is exact.
@@ -2695,6 +2705,116 @@ fn cosmetic_box_marker(
     )))
 }
 
+/// An item lying in the level: its attributes and its physics object.
+#[derive(Clone, Copy)]
+pub(crate) struct LevelItem {
+    pub(crate) attributes: ItemAttributes,
+    pub(crate) grab: PhysGrabObject,
+}
+
+/// Items of the run that are in the level: shop stock and items that are not active (stored in an inventory slot, for example) are left out.
+pub(crate) fn level_items() -> CallResult<Vec<LevelItem>> {
+    // SAFETY: the static field address was resolved at startup.
+    let Some(manager) = (unsafe { read_static(ItemManager::instance()) }).non_null() else {
+        return Ok(Vec::new());
+    };
+    let mut items = Vec::new();
+    // SAFETY: `manager` is live; the list holds ItemAttributes components, copied before any managed call.
+    for attributes in unsafe { list::<ItemAttributes>(read(manager.spawned_items())) } {
+        let Some(attributes) = attributes.non_null() else {
+            continue;
+        };
+        // SAFETY: `attributes` is live; the grab object field holds null or a live object.
+        let (shop, grab) = unsafe {
+            (
+                flag(read(attributes.shop_item())),
+                read(attributes.phys_grab_object()),
+            )
+        };
+        let Some(grab) = grab.non_null().filter(|_| !shop) else {
+            continue;
+        };
+        // A destroyed item can stay in the list for a while and throws here; it is skipped so one stale entry does not drop every item.
+        let active =
+            Component::game_object_of(attributes.0).and_then(|object| object.active_in_hierarchy());
+        if !matches!(active, Ok(true)) {
+            continue;
+        }
+        items.push(LevelItem { attributes, grab });
+    }
+    Ok(items)
+}
+
+/// The display name of an item, as `Item.itemName`.
+pub(crate) fn item_name(attributes: ItemAttributes) -> String {
+    // SAFETY: `attributes` is live; the item field holds null or a live Item whose name is null or a string.
+    unsafe { read(attributes.item()) }
+        .non_null()
+        .and_then(|item| unsafe { string_field(item.item_name()) })
+        .unwrap_or_default()
+}
+
+fn collect_items(
+    projector: &Projector,
+    parts: MarkerParts,
+    max_distance: i32,
+    out: &mut Vec<(f32, EspMarker)>,
+) -> CallResult<()> {
+    // The setting is clamped to 5..=500, so the conversion is exact.
+    let max_distance = max_distance as f32;
+    for item in level_items()? {
+        keep_marker(
+            "ESP item",
+            item_marker(projector, item, parts, max_distance),
+            out,
+        );
+    }
+    Ok(())
+}
+
+/// Builds the marker of one item: a label at its center, and a screen box from its grab bounds when a box is shown.
+fn item_marker(
+    projector: &Projector,
+    item: LevelItem,
+    parts: MarkerParts,
+    max_distance: f32,
+) -> CallResult<Option<(f32, EspMarker)>> {
+    // SAFETY: `item.grab` is live.
+    let (mid, center, size) = unsafe {
+        (
+            read(item.grab.mid_point()),
+            read(item.grab.center_point()),
+            read(item.grab.bounding_box()),
+        )
+    };
+    let distance = projector.camera_pos.distance(mid);
+    if !(1.0..=max_distance).contains(&distance) {
+        return Ok(None);
+    }
+    let rect = if parts.boxed {
+        projector.rect(&Bounds::from_size(center, size))?
+    } else {
+        None
+    };
+    let pos = projector.point(mid)?;
+    let Some(pos) = pos
+        .or_else(|| rect.map(|r| [(r.min[0] + r.max[0]) / 2.0, r.min[1]]))
+        .filter(|_| rect.is_some() || parts.text && pos.is_some())
+    else {
+        return Ok(None);
+    };
+    Ok(Some((
+        distance,
+        EspMarker::Item {
+            pos,
+            rect,
+            parts,
+            name: item_name(item.attributes),
+            distance,
+        },
+    )))
+}
+
 fn collect_players(
     projector: &Projector,
     parts: MarkerParts,
@@ -2833,12 +2953,13 @@ struct Chams {
     players: Material,
     heads: Material,
     valuables: Material,
+    items: Material,
     /// Cosmetic boxes, one material per rarity in [`COSMETIC_RARITY_COLORS`].
     boxes: [Material; COSMETIC_RARITIES],
 }
 
 /// Object ids of the [`Chams`] resources: the buffer, then the materials in field order.
-static CHAMS: OnceLock<Option<[usize; 5 + COSMETIC_RARITIES]>> = OnceLock::new();
+static CHAMS: OnceLock<Option<[usize; 6 + COSMETIC_RARITIES]>> = OnceLock::new();
 /// Camera that the command buffer was attached to.
 static CHAMS_CAMERA: AtomicUsize = AtomicUsize::new(0);
 
@@ -2850,8 +2971,6 @@ const Z_TEST_ALWAYS: i32 = 8;
 const BLEND_SRC_ALPHA: i32 = 5;
 /// `BlendMode.OneMinusSrcAlpha`.
 const BLEND_ONE_MINUS_SRC_ALPHA: i32 = 10;
-/// Color of the heads of dead players.
-const DEAD_HEAD_COLOR: [f32; 4] = [84.0 / 255.0, 84.0 / 255.0, 84.0 / 255.0, 1.0];
 
 fn chams() -> Option<Chams> {
     let ids = CHAMS.get_or_init(|| match create_chams() {
@@ -2864,6 +2983,7 @@ fn chams() -> Option<Chams> {
                     chams.players.0,
                     chams.heads.0,
                     chams.valuables.0,
+                    chams.items.0,
                     common.0,
                     uncommon.0,
                     rare.0,
@@ -2884,6 +3004,7 @@ fn chams() -> Option<Chams> {
             players,
             heads,
             valuables,
+            items,
             common,
             uncommon,
             rare,
@@ -2894,6 +3015,7 @@ fn chams() -> Option<Chams> {
             players: Material(players as ObjPtr),
             heads: Material(heads as ObjPtr),
             valuables: Material(valuables as ObjPtr),
+            items: Material(items as ObjPtr),
             boxes: [common, uncommon, rare, ultra].map(|id| Material(id as ObjPtr)),
         },
     )
@@ -2917,9 +3039,9 @@ fn create_chams() -> CallResult<Chams> {
         players: material()?,
         heads: material()?,
         valuables: material()?,
+        items: material()?,
         boxes: [material()?, material()?, material()?, material()?],
     };
-    chams.heads.set_main_color(Color::from(DEAD_HEAD_COLOR))?;
     // Rarity colors are fixed, so the box materials are colored once.
     for (material, color) in chams.boxes.iter().zip(COSMETIC_RARITY_COLORS) {
         material.set_main_color(Color::from(color))?;
@@ -2934,7 +3056,8 @@ pub(crate) fn on_pre_render(camera: Camera) {
     let players = cheat.players.esp_mode.xray();
     let valuables = cheat.valuables.esp_mode.xray();
     let boxes = cheat.cosmetics.esp_mode.xray();
-    let wanted = enemies || players || valuables || boxes;
+    let items = cheat.items.esp_mode.xray();
+    let wanted = enemies || players || valuables || boxes || items;
     // Resources are created lazily, the first time highlighting is wanted.
     if !wanted && CHAMS.get().is_none() {
         return;
@@ -2975,10 +3098,18 @@ pub(crate) fn on_pre_render(camera: Camera) {
         }
         if players {
             chams.players.set_main_color(Color::from(colors.players))?;
+            chams.heads.set_main_color(Color::from(colors.heads))?;
             draw_player_chams(&chams)?;
         }
         if boxes {
             draw_box_chams(&chams)?;
+        }
+        if items {
+            chams.items.set_main_color(Color::from(colors.items))?;
+            // The setting is clamped to 5..=500, so the conversion is exact.
+            let max_distance = cheat.items.esp_distance as f32;
+            let camera_pos = Component::transform_of(camera.0)?.position()?;
+            draw_item_chams(&chams, camera_pos, max_distance)?;
         }
         Ok(())
     })();
@@ -3033,6 +3164,25 @@ fn draw_valuable_chams(chams: &Chams, camera_pos: Vector3, max_distance: f32) ->
         })();
         if let Err(error) = result {
             report("x-ray valuable", error);
+        }
+    }
+    Ok(())
+}
+
+/// Records every visible renderer of each item in the level within `max_distance` of the camera.
+fn draw_item_chams(chams: &Chams, camera_pos: Vector3, max_distance: f32) -> CallResult<()> {
+    let types = [
+        MeshRenderer::type_object(),
+        SkinnedMeshRenderer::type_object(),
+    ];
+    for item in level_items()? {
+        // SAFETY: `item.grab` is live.
+        let mid = unsafe { read(item.grab.mid_point()) };
+        if camera_pos.distance(mid) > max_distance {
+            continue;
+        }
+        if let Err(error) = draw_renderers(chams, item.grab.0, &types, false, chams.items) {
+            report("x-ray item", error);
         }
     }
     Ok(())

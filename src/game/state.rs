@@ -412,6 +412,16 @@ pub(crate) enum EspMarker {
         /// `(current, max)` health of the box, which breaks when it reaches zero.
         health: Option<(i32, i32)>,
     },
+    /// An item lying in the level, such as a weapon or a tool.
+    Item {
+        /// Label anchor: the item center.
+        pos: [f32; 2],
+        /// Screen box, present when a box is enabled and the item is on screen.
+        rect: Option<ScreenRect>,
+        parts: MarkerParts,
+        name: String,
+        distance: f32,
+    },
     /// Outline of the floor area where valuables are packed; corners behind the camera are `None`.
     PackZone {
         corners: [Option<[f32; 2]>; 4],

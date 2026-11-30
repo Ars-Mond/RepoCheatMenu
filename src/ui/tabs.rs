@@ -865,6 +865,20 @@ pub(super) fn items(menu: &mut Menu, ctx: &mut TabContext<'_>) {
         |ctx, menu| {
             let ui = ctx.ui;
             let view = ctx.view;
+            if ctx.section(Text::Visuals) {
+                let mut items = ctx.cheat.items;
+                ctx.esp_mode("###item_esp", &mut items.esp_mode);
+                ctx.tooltip(Text::ItemEspHint);
+                let display = format!("{} {}", items.esp_distance, ctx.t(Text::Meters));
+                ctx.slider(
+                    Text::DisplayDistance,
+                    5,
+                    500,
+                    &mut items.esp_distance,
+                    &display,
+                );
+                ctx.cheat.items = items;
+            }
             if !ctx.section(Text::SpawnHeader) {
                 return;
             }
@@ -1878,7 +1892,7 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         let colors = &mut app.esp_colors;
         let sizes = &mut app.esp_text_sizes;
         // Groups with text labels get a size slider right under their color.
-        let groups: [(Text, &mut [f32; 4], Option<&mut f32>); 6] = [
+        let groups: [(Text, &mut [f32; 4], Option<&mut f32>); 8] = [
             (
                 Text::ColorEnemies,
                 &mut colors.enemies,
@@ -1894,6 +1908,8 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
                 &mut colors.valuables,
                 Some(&mut sizes.valuables),
             ),
+            (Text::ColorHeads, &mut colors.heads, None),
+            (Text::ColorItems, &mut colors.items, Some(&mut sizes.items)),
             (
                 Text::ColorExtractionActive,
                 &mut colors.extraction_active,

@@ -230,7 +230,7 @@ impl Painter<'_> {
                 max_health,
                 dead,
             } => {
-                let color = if *dead { GREY } else { colors.players };
+                let color = if *dead { colors.heads } else { colors.players };
                 let health = (!dead).then_some((*health, *max_health));
                 self.entity(*rect, *parts, name, color, sizes.players, health);
             }
@@ -347,6 +347,36 @@ impl Painter<'_> {
                         &label,
                         color,
                         sizes.boxes,
+                        Align::Center,
+                        VAlign::Above,
+                    );
+                }
+            }
+            EspMarker::Item {
+                pos,
+                rect,
+                parts,
+                name,
+                distance,
+            } => {
+                let anchor = match rect.filter(|_| parts.boxed).map(|rect| self.rect(rect)) {
+                    Some((min, max)) => {
+                        self.list.add_rect(min, max, BLACK).thickness(3.0).build();
+                        self.list
+                            .add_rect(min, max, colors.items)
+                            .thickness(1.0)
+                            .build();
+                        [(min[0] + max[0]) / 2.0, min[1] - 2.0]
+                    }
+                    None => self.point(*pos),
+                };
+                if parts.text {
+                    let label = format!("{name} | {distance:.0}m");
+                    self.label(
+                        anchor,
+                        &label,
+                        colors.items,
+                        sizes.items,
                         Align::Center,
                         VAlign::Above,
                     );
