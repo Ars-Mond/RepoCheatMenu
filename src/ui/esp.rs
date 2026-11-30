@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use hudhook::imgui::{DrawListMut, ImColor32, TextureId, Ui, sys};
 
 use crate::game::state::{
-    COSMETIC_RARITIES, COSMETIC_RARITY_COLORS, EspFrame, EspMarker, MarkerParts, ScreenRect,
+    COSMETIC_RARITIES, COSMETIC_RARITY_COLORS, EspFrame, EspMarker, MarkerParts, RadarDotKind,
+    RadarFrame, ScreenRect,
 };
-use crate::settings::{EspColors, EspTextSizes};
+use crate::settings::{EspColors, EspTextSizes, RadarCorner};
 
 /// Rasterized size of the ESP font; labels are drawn at this size or smaller.
 pub(super) const FONT_SIZE: f32 = 32.0;
@@ -88,7 +89,7 @@ pub(super) fn draw(
     sizes: &EspTextSizes,
     icons: &Icons,
 ) {
-    let empty = frame.markers.is_empty() && frame.fov_circle.is_none();
+    let empty = frame.markers.is_empty() && frame.fov_circle.is_none() && frame.radar.is_none();
     if empty || frame.screen[0] <= 0.0 || frame.screen[1] <= 0.0 {
         return;
     }
@@ -122,6 +123,91 @@ pub(super) fn draw(
             .thickness(1.0)
             .build();
     }
+    if let Some(radar) = &frame.radar {
+        draw_radar(&painter.list, radar, colors, display);
+    }
+}
+
+/// Distance of the radar from the screen edges, in pixels.
+const RADAR_MARGIN: f32 = 16.0;
+const RADAR_BACKGROUND: [f32; 4] = [0.0, 0.0, 0.0, 0.6];
+const RADAR_FLOOR: [f32; 4] = [0.45, 0.47, 0.55, 0.55];
+const RADAR_WALL: [f32; 4] = [0.85, 0.87, 0.95, 0.9];
+/// Radius of a radar dot in pixels.
+const RADAR_DOT: f32 = 4.0;
+
+/// Top-left corner of a radar of side `size` in `corner` of a `display`.
+fn radar_origin(corner: RadarCorner, size: f32, display: [f32; 2]) -> [f32; 2] {
+    let right = display[0] - size - RADAR_MARGIN;
+    let bottom = display[1] - size - RADAR_MARGIN;
+    match corner {
+        RadarCorner::TopLeft => [RADAR_MARGIN, RADAR_MARGIN],
+        RadarCorner::TopRight => [right, RADAR_MARGIN],
+        RadarCorner::BottomLeft => [RADAR_MARGIN, bottom],
+        RadarCorner::BottomRight => [right, bottom],
+    }
+}
+
+/// Draws the radar in its corner: the floor plan, the dots, and an arrow for the view at the center.
+///
+/// Radar coordinates are meters from the center with y up the radar; dots on another floor are drawn hollow.
+fn draw_radar(list: &DrawListMut<'_>, radar: &RadarFrame, colors: &EspColors, display: [f32; 2]) {
+    let size = radar.size.min(display[0]).min(display[1]);
+    let min = radar_origin(radar.corner, size, display);
+    let max = [min[0] + size, min[1] + size];
+    let center = [min[0] + size / 2.0, min[1] + size / 2.0];
+    let scale = size / 2.0 / radar.range.max(1.0);
+    let to_screen = |p: [f32; 2]| [center[0] + p[0] * scale, center[1] - p[1] * scale];
+
+    list.add_rect(min, max, RADAR_BACKGROUND)
+        .filled(true)
+        .build();
+    list.with_clip_rect_intersect(min, max, || {
+        for (quads, color) in [(&radar.floors, RADAR_FLOOR), (&radar.walls, RADAR_WALL)] {
+            for quad in quads {
+                let points: Vec<[f32; 2]> = quad.iter().map(|&p| to_screen(p)).collect();
+                list.add_polyline(points, color).filled(true).build();
+            }
+        }
+        for dot in &radar.dots {
+            let color = match dot.kind {
+                RadarDotKind::Enemy => colors.enemies,
+                RadarDotKind::Player => colors.players,
+                RadarDotKind::Valuable => colors.valuables,
+                RadarDotKind::Item => colors.items,
+                RadarDotKind::Head => colors.heads,
+            };
+            let at = to_screen(dot.pos);
+            list.add_circle(at, RADAR_DOT + 1.0, BLACK)
+                .filled(true)
+                .build();
+            if dot.level == 0 {
+                list.add_circle(at, RADAR_DOT, color).filled(true).build();
+            } else {
+                list.add_circle(at, RADAR_DOT - 0.5, color)
+                    .thickness(1.5)
+                    .build();
+            }
+        }
+    });
+
+    // The view arrow: a triangle pointing along the heading.
+    let (sin, cos) = radar.heading.sin_cos();
+    let along = |forward: f32, side: f32| {
+        [
+            center[0] + sin * forward + cos * side,
+            center[1] - cos * forward + sin * side,
+        ]
+    };
+    let (tip, left, right) = (along(9.0, 0.0), along(-6.0, -6.0), along(-6.0, 6.0));
+    list.add_triangle(tip, left, right, BLACK)
+        .thickness(3.0)
+        .build();
+    list.add_triangle(tip, left, right, WHITE)
+        .filled(true)
+        .build();
+    list.add_rect(min, max, BLACK).thickness(3.0).build();
+    list.add_rect(min, max, WHITE).thickness(1.0).build();
 }
 
 /// Draws text of any size with the ESP font through the raw ImGui API, which the safe wrapper does not expose.

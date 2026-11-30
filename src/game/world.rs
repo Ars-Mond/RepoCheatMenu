@@ -609,6 +609,7 @@ pub(crate) fn on_post_late_update() {
         }
     } else {
         super::aimbot::reset();
+        super::radar::reset();
     }
     state::publish_view(build_view());
 
@@ -691,6 +692,7 @@ fn esp_enabled(cheat: &CheatSettings) -> bool {
         || cheat.truck.esp
         || cheat.cosmetics.esp_mode.markers()
         || cheat.items.esp_mode.markers()
+        || cheat.radar.enabled
 }
 
 fn execute(command: &Command, host: bool) -> CallResult<()> {
@@ -2346,6 +2348,10 @@ fn collect_esp(cheat: &CheatSettings) -> CallResult<EspFrame> {
         screen: projector.screen,
         markers: markers.into_iter().map(|(_, marker)| marker).collect(),
         fov_circle,
+        radar: super::radar::frame(cheat).unwrap_or_else(|error| {
+            report("radar", error);
+            None
+        }),
     })
 }
 

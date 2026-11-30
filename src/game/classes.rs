@@ -661,7 +661,30 @@ mono_class! {
     /// `Map`: the in-game map shown by the map tool.
     pub(crate) struct Map in map = (ASM, c"", c"Map") {
         field map_modules: ObjPtr = c"MapModules";
+        field scale: f32 = c"Scale";
+        field layer_height: f32 = c"LayerHeight";
         static instance: Map = c"Instance";
+    }
+}
+
+mono_class! {
+    /// `MapObject`: the scaled copy of a level floor or wall on the map; `parent` is the level piece it copies.
+    pub(crate) struct MapObject in map_object = (ASM, c"", c"MapObject") {
+        field parent: Transform = c"parent";
+    }
+}
+
+mono_class! {
+    /// `DirtFinderMapFloor`: marks a level piece that the map draws as floor.
+    pub(crate) struct DirtFinderMapFloor in dirt_finder_map_floor = (ASM, c"", c"DirtFinderMapFloor") {
+        field kind: i32 = c"Type";
+    }
+}
+
+mono_class! {
+    /// `DirtFinderMapWall`: marks a level piece that the map draws as a wall, door or stairs.
+    pub(crate) struct DirtFinderMapWall in dirt_finder_map_wall = (ASM, c"", c"DirtFinderMapWall") {
+        field kind: i32 = c"Type";
     }
 }
 
@@ -747,6 +770,9 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         RecordingDirector::resolve(),
         GameManager::resolve(),
         ItemManager::resolve(),
+        MapObject::resolve(),
+        DirtFinderMapFloor::resolve(),
+        DirtFinderMapWall::resolve(),
         PlayerLocalCamera::resolve(),
         CameraAim::resolve(),
         PlayerDeathHead::resolve(),

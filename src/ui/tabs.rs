@@ -18,7 +18,7 @@ use crate::game::state::{
 use crate::settings::{
     self, AIM_DISTANCE_RANGE, AIM_FOV_RANGE, AIM_SMOOTH_RANGE, AimMode, AimPriority, AimTarget,
     BoxSpawn, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes,
-    GRAB_STRENGTH_RANGE, Language, MAX_PLAYERS_RANGE,
+    GRAB_STRENGTH_RANGE, Language, MAX_PLAYERS_RANGE, RADAR_RANGE, RADAR_SIZE, RadarCorner,
 };
 use crate::{backup, config, input};
 
@@ -755,8 +755,66 @@ pub(super) fn vision(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                     &mut ctx.cheat.vision.head_max_battery,
                 );
             }
+            if ctx.section(Text::Radar) {
+                radar(ctx);
+            }
         },
     );
+}
+
+fn radar_corner_label(corner: RadarCorner) -> Text {
+    match corner {
+        RadarCorner::TopLeft => Text::CornerTopLeft,
+        RadarCorner::TopRight => Text::CornerTopRight,
+        RadarCorner::BottomLeft => Text::CornerBottomLeft,
+        RadarCorner::BottomRight => Text::CornerBottomRight,
+    }
+}
+
+/// The radar: on/off, the level plan, what it shows, and its range, size and corner.
+fn radar(ctx: &mut TabContext<'_>) {
+    let ui = ctx.ui;
+    let mut radar = ctx.cheat.radar;
+    ui.checkbox(ctx.t(Text::RadarEnable), &mut radar.enabled);
+    ctx.tooltip(Text::RadarHint);
+    if radar.enabled {
+        ui.checkbox(ctx.t(Text::RadarMap), &mut radar.show_map);
+        ctx.tooltip(Text::RadarMapHint);
+        ui.checkbox(ctx.t(Text::RadarRotate), &mut radar.rotate);
+        for (label, value) in [
+            (Text::RadarEnemies, &mut radar.show_enemies),
+            (Text::RadarPlayers, &mut radar.show_players),
+            (Text::RadarHeads, &mut radar.show_heads),
+            (Text::RadarValuables, &mut radar.show_valuables),
+            (Text::RadarItems, &mut radar.show_items),
+        ] {
+            ui.checkbox(ctx.t(label), value);
+        }
+        let display = format!("{} {}", radar.range, ctx.t(Text::Meters));
+        ctx.slider(
+            Text::RadarRange,
+            *RADAR_RANGE.start(),
+            *RADAR_RANGE.end(),
+            &mut radar.range,
+            &display,
+        );
+        let display = format!("{} px", radar.size);
+        ctx.slider(
+            Text::RadarSize,
+            *RADAR_SIZE.start(),
+            *RADAR_SIZE.end(),
+            &mut radar.size,
+            &display,
+        );
+        radar.corner = enum_combo(
+            ctx,
+            Text::RadarCornerLabel,
+            &RadarCorner::ALL,
+            radar.corner,
+            radar_corner_label,
+        );
+    }
+    ctx.cheat.radar = radar;
 }
 
 /// "Valuables": ESP, value changes, extraction points and spawning.

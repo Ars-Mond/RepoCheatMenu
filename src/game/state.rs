@@ -428,6 +428,44 @@ pub(crate) enum EspMarker {
     },
 }
 
+/// What a radar dot stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RadarDotKind {
+    Enemy,
+    Player,
+    Valuable,
+    Item,
+    /// The head of a dead player.
+    Head,
+}
+
+/// A thing shown on the radar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RadarDot {
+    /// Position in meters from the radar center: x to the right, y up the radar.
+    pub(crate) pos: [f32; 2],
+    pub(crate) kind: RadarDotKind,
+    /// `-1` below the current floor, `1` above it, `0` on it.
+    pub(crate) level: i8,
+}
+
+/// Everything the radar draws in one frame, already turned so that up is the view direction (or north).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RadarFrame {
+    pub(crate) corner: crate::settings::RadarCorner,
+    /// Side of the radar in pixels.
+    pub(crate) size: f32,
+    /// Distance from the center to the edge in meters.
+    pub(crate) range: f32,
+    /// Direction the view faces on the radar, in radians clockwise from up; `0` while the radar turns with the view.
+    pub(crate) heading: f32,
+    /// Floor pieces of the current floor as quads, corners in meters like [`RadarDot::pos`].
+    pub(crate) floors: Vec<[[f32; 2]; 4]>,
+    /// Wall pieces of the current floor, in the same form.
+    pub(crate) walls: Vec<[[f32; 2]; 4]>,
+    pub(crate) dots: Vec<RadarDot>,
+}
+
 /// ESP markers of one frame, sorted from the farthest to the nearest so nearer markers are drawn on top.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct EspFrame {
@@ -436,6 +474,8 @@ pub(crate) struct EspFrame {
     pub(crate) markers: Vec<EspMarker>,
     /// Radius in game pixels of the aimbot field of view around the screen center, when it is shown and smaller than the screen.
     pub(crate) fov_circle: Option<f32>,
+    /// The radar, when it is on and a level is played.
+    pub(crate) radar: Option<RadarFrame>,
 }
 
 /// An action requested by the UI.

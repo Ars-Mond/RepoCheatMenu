@@ -383,6 +383,53 @@ settings_table! {
     }
 }
 
+/// Corner of the screen the radar is drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RadarCorner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl RadarCorner {
+    pub(crate) const ALL: [RadarCorner; 4] = [
+        RadarCorner::TopLeft,
+        RadarCorner::TopRight,
+        RadarCorner::BottomLeft,
+        RadarCorner::BottomRight,
+    ];
+}
+
+/// Valid radar range in meters: the distance from the center to the edge.
+pub(crate) const RADAR_RANGE: std::ops::RangeInclusive<i32> = 10..=150;
+/// Valid radar size in pixels.
+pub(crate) const RADAR_SIZE: std::ops::RangeInclusive<i32> = 120..=600;
+
+settings_table! {
+    /// `[radar]` table of a profile.
+    RadarSettings {
+        enabled: bool = false,
+        /// Draws the level plan of the current floor, read from the game's map.
+        show_map: bool = true,
+        show_enemies: bool = true,
+        show_players: bool = true,
+        show_valuables: bool = false,
+        show_items: bool = false,
+        /// Heads of dead players.
+        show_heads: bool = true,
+        /// Turns the radar with the view, so that up is where the player looks; otherwise north stays up.
+        rotate: bool = true,
+        /// Distance from the center to the edge in meters, see [`RADAR_RANGE`].
+        range: i32 = 40,
+        /// Side of the radar in pixels, see [`RADAR_SIZE`].
+        size: i32 = 260,
+        corner: RadarCorner = RadarCorner::TopRight,
+    }
+}
+
 settings_table! {
     /// `[truck]` table of a profile.
     TruckSettings {
@@ -466,6 +513,7 @@ pub(crate) struct CheatSettings {
     pub(crate) truck: TruckSettings,
     pub(crate) saves: SaveSettings,
     pub(crate) lobby: LobbySettings,
+    pub(crate) radar: RadarSettings,
     pub(crate) aimbot: AimbotSettings,
     pub(crate) cosmetics: CosmeticSettings,
 }
@@ -487,6 +535,7 @@ impl CheatSettings {
         truck: TruckSettings::DEFAULT,
         saves: SaveSettings::DEFAULT,
         lobby: LobbySettings::DEFAULT,
+        radar: RadarSettings::DEFAULT,
         aimbot: AimbotSettings::DEFAULT,
         cosmetics: CosmeticSettings::DEFAULT,
     };
@@ -504,6 +553,14 @@ impl CheatSettings {
         self.vision.fov = self.vision.fov.clamp(60, 140);
         self.valuables.esp_distance = self.valuables.esp_distance.clamp(5, 500);
         self.items.esp_distance = self.items.esp_distance.clamp(5, 500);
+        self.radar.range = self
+            .radar
+            .range
+            .clamp(*RADAR_RANGE.start(), *RADAR_RANGE.end());
+        self.radar.size = self
+            .radar
+            .size
+            .clamp(*RADAR_SIZE.start(), *RADAR_SIZE.end());
         self.grab.strength = self
             .grab
             .strength

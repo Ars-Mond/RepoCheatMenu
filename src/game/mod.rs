@@ -6,6 +6,7 @@ pub(crate) mod classes;
 pub(crate) mod hooks;
 pub(crate) mod pack;
 pub(crate) mod player_loop;
+pub(crate) mod radar;
 pub(crate) mod state;
 pub(crate) mod unity;
 pub(crate) mod world;
