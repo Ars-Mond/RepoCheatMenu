@@ -12,6 +12,16 @@ An internal menu for **R.E.P.O.** written in Rust with Dear ImGui. It is a port 
 |---|---|
 | ![Settings tab of the menu in English](docs/images/menu-settings-en.png) | ![Settings tab of the menu in Russian](docs/images/menu-settings-ru.png) |
 
+![In game: enemy, valuable and item ESP with the radar in the corner](docs/images/ingame-esp-radar.webp)
+
+| | |
+|---|---|
+| ![Stats tab](docs/images/menu-stats-en.png) | ![Entities tab](docs/images/menu-entities-en.png) |
+| ![Vision tab](docs/images/menu-vision-en.png) | ![Valuables tab](docs/images/menu-valuables-en.png) |
+| ![Items tab](docs/images/menu-items-en.png) | ![Aimbot tab](docs/images/menu-aimbot-en.png) |
+| ![Level tab](docs/images/menu-level-en.png) | ![Miscellaneous tab](docs/images/menu-misc-en.png) |
+| ![Cosmetics tab](docs/images/menu-cosmetics-en.png) | |
+
 > [!IMPORTANT]
 > This is strictly a learning project. It exists to study how Unity games on the Mono runtime work from the inside and how native code can hook into them; it is not meant to give anyone an unfair advantage.
 > The software is provided "as is", without warranty of any kind. The author takes no responsibility for any consequences of its use, including account or game bans, lost progress, crashes, or violations of the game's terms of service.
