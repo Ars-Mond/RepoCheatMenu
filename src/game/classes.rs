@@ -237,6 +237,14 @@ mono_class! {
         field current_state: i32 = c"currentState";
         field player_list: ObjPtr = c"PlayerList";
         static instance: GameDirector = c"instance";
+        method command_recording_director_set = (c"CommandRecordingDirectorSet", Params(1));
+    }
+}
+
+mono_class! {
+    /// `RecordingDirector`: the game's cinematic mode, which hides the HUD while it exists.
+    pub(crate) struct RecordingDirector in recording_director = (ASM, c"", c"RecordingDirector") {
+        static instance: RecordingDirector = c"instance";
     }
 }
 
@@ -714,6 +722,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         RoundDirector::resolve(),
         TruckSafetySpawnPoint::resolve(),
         MenuPageSaves::resolve(),
+        RecordingDirector::resolve(),
         PlayerLocalCamera::resolve(),
         CameraAim::resolve(),
         PlayerDeathHead::resolve(),

@@ -68,6 +68,8 @@ enum HotkeyTarget {
     Freecam,
     /// Held to aim; unlike the toggles it may be a mouse button.
     Aimbot,
+    /// Toggles the game's cinematic mode.
+    Cinematic,
 }
 
 /// Whether `hotkey` went down since the previous poll; `was_down` keeps the state between polls. Hotkey `0` means none.
@@ -85,6 +87,7 @@ pub(crate) struct Menu {
     escape_was_down: bool,
     freeze_key_was_down: bool,
     freecam_key_was_down: bool,
+    cinematic_key_was_down: bool,
     /// The hotkey that the next key press is assigned to.
     capturing: Option<HotkeyTarget>,
     icons: esp::Icons,
@@ -131,6 +134,7 @@ impl Menu {
             escape_was_down: false,
             freeze_key_was_down: false,
             freecam_key_was_down: false,
+            cinematic_key_was_down: false,
             capturing: None,
             icons: esp::Icons::default(),
             profiles: Vec::new(),
@@ -214,15 +218,16 @@ impl Menu {
         }
     }
 
-    /// Polls the toggle hotkeys: "freeze extraction" (host only) and the free camera.
+    /// Polls the toggle hotkeys: "freeze extraction" (host only), the free camera and the cinematic mode.
     ///
     /// Presses are ignored while the menu is open and a text field has focus, so typing a letter that happens to be a hotkey does not toggle anything.
     fn poll_toggle_hotkeys(&mut self, typing: bool) {
         let app = settings::app();
         let freeze = fresh_press(app.freeze_extraction_key, &mut self.freeze_key_was_down);
         let freecam = fresh_press(app.freecam_key, &mut self.freecam_key_was_down);
+        let cinematic = fresh_press(app.cinematic_key, &mut self.cinematic_key_was_down);
         let typing = typing && MENU_VISIBLE.load(Ordering::Acquire);
-        if typing || self.capturing.is_some() || !(freeze || freecam) {
+        if typing || self.capturing.is_some() || !(freeze || freecam || cinematic) {
             return;
         }
         let view = state::view();
@@ -234,6 +239,9 @@ impl Menu {
         }
         if let Some(camera) = view.freecam.filter(|_| freecam) {
             state::push_command(state::Command::SetFreecam(!camera.enabled));
+        }
+        if let Some(active) = view.cinematic.filter(|_| cinematic) {
+            state::push_command(state::Command::SetCinematic(!active));
         }
     }
 
@@ -273,6 +281,7 @@ impl Menu {
             &mut app.freeze_extraction_key,
             &mut app.freecam_key,
             &mut app.aimbot_key,
+            &mut app.cinematic_key,
         ] {
             if *key == vk {
                 *key = 0;
@@ -293,6 +302,10 @@ impl Menu {
                 self.freecam_key_was_down = true;
             }
             HotkeyTarget::Aimbot => app.aimbot_key = vk,
+            HotkeyTarget::Cinematic => {
+                app.cinematic_key = vk;
+                self.cinematic_key_was_down = true;
+            }
         }
         settings::set_app(app);
         save_app_settings();

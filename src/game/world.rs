@@ -15,9 +15,9 @@ use super::classes::{
     ExtractionState, GameDirector, GameState, Item, ItemGun, ItemHealthPack, ItemToggle,
     ItemUpgrade, Level, LevelGenerator, LevelValuables, Map, MapModule, MenuManager, MenuState,
     MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth, PlayerHealthGrab,
-    PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager, RoundDirector, RunManager, SemiFunc,
-    SpectateCamera, StatsManager, TruckSafetySpawnPoint, ValuableDirector, ValuableObject, read,
-    read_static, write,
+    PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager, RecordingDirector, RoundDirector,
+    RunManager, SemiFunc, SpectateCamera, StatsManager, TruckSafetySpawnPoint, ValuableDirector,
+    ValuableObject, read, read_static, write,
 };
 use super::pack;
 use super::state::{
@@ -827,6 +827,7 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
         }
         Command::TeleportToTruck => teleport_to_truck(),
         Command::RevealMap if in_game() => reveal_map(),
+        Command::SetCinematic(active) if in_game() => set_cinematic(active),
         Command::SetFreecam(enabled) => set_freecam(enabled),
         Command::SetFreecamSmoothing(enabled) => set_freecam_smoothing(enabled),
         Command::UnlockAllCosmetics => {
@@ -1616,6 +1617,7 @@ fn build_view() -> GameView {
         view.truck_available = !read_static(TruckSafetySpawnPoint::instance()).0.is_null();
         view.pack = pack::view();
         view.gun_range = super::aimbot::last_gun_range();
+        view.cinematic = in_game().then(|| !read_static(RecordingDirector::instance()).0.is_null());
         if let Some(stats) = read_static(StatsManager::instance()).non_null() {
             view.currency = call_thunk!(
                 StatsManager::get_run_stat_currency(),
@@ -1633,6 +1635,27 @@ fn build_view() -> GameView {
 }
 
 /// Whether [`apply_no_aggro`] added the local player to the current `EnemyDirector.debugNoVision`, so turning the option off removes only its own entry.
+/// Turns the game's cinematic mode on or off, as its `/cinematic` command does.
+///
+/// While `RecordingDirector` exists the game hides its HUD, the flashlight and the camera animation and lights the player; it ends the mode itself in the lobby menu. The menu overlay of the mod is drawn separately and stays.
+fn set_cinematic(active: bool) -> CallResult<()> {
+    // SAFETY: the static field address was resolved at startup.
+    let director = GameDirector(require(
+        unsafe { read_static(GameDirector::instance()) }.0,
+        "GameDirector",
+    )?);
+    // SAFETY: main thread; `CommandRecordingDirectorSet` is `RecordingDirector (GameDirector, bool)`.
+    unsafe {
+        call_thunk!(
+            GameDirector::command_recording_director_set(),
+            "GameDirector.CommandRecordingDirectorSet",
+            fn(GameDirector, MonoBool) -> ObjPtr,
+            (director, MonoBool::from(active))
+        )
+    }
+    .map(drop)
+}
+
 static NO_AGGRO_ADDED: AtomicBool = AtomicBool::new(false);
 
 /// Keeps the local player in or out of `EnemyDirector.debugNoVision` according to the "no aggro" option.

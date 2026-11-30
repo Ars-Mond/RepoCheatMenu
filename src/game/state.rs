@@ -313,6 +313,8 @@ pub(crate) struct GameView {
     pub(crate) enemy_types: Vec<String>,
     /// `gunRange` of the ranged weapon the local player held last, in meters.
     pub(crate) gun_range: Option<f32>,
+    /// Whether the game's cinematic mode is on, while a level is played.
+    pub(crate) cinematic: Option<bool>,
     pub(crate) item_names: Vec<String>,
     pub(crate) valuable_names: Vec<String>,
     pub(crate) levels: Vec<LevelInfo>,
@@ -457,6 +459,8 @@ pub(crate) enum Command {
     RevealMap,
     /// Switches the game's free camera.
     SetFreecam(bool),
+    /// Turns the game's cinematic mode on or off.
+    SetCinematic(bool),
     /// Switches the free camera's movement smoothing.
     SetFreecamSmoothing(bool),
     UnlockAllCosmetics,

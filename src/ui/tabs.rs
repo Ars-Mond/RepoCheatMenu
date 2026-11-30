@@ -680,6 +680,27 @@ fn freecam(ctx: &TabContext<'_>, menu: &mut Menu) {
     ui.text_wrapped(ctx.t(Text::FreecamControls));
 }
 
+/// The game's cinematic mode with its hotkey; like the free camera, the checkbox shows the game's state and queues a command.
+fn cinematic(ctx: &TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    let state = ctx.view.cinematic;
+    {
+        let _disabled = ui.begin_disabled(state.is_none());
+        let mut active = state.unwrap_or(false);
+        if ui.checkbox(ctx.t(Text::Cinematic), &mut active) {
+            push_command(Command::SetCinematic(active));
+        }
+    }
+    ctx.tooltip(Text::CinematicHint);
+    ui.same_line();
+    toggle_hotkey(
+        ctx,
+        menu,
+        HotkeyTarget::Cinematic,
+        Text::CinematicHotkeyHint,
+    );
+}
+
 pub(super) fn vision(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
@@ -693,6 +714,7 @@ pub(super) fn vision(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                 let display = default_or(ctx, vision.fov <= 60, || format!("{}°", vision.fov));
                 ctx.slider(Text::FieldOfView, 60, 140, &mut vision.fov, &display);
                 ctx.cheat.vision = vision;
+                cinematic(ctx, menu);
             }
             if ctx.section(Text::Freecam) {
                 freecam(ctx, menu);
@@ -961,6 +983,7 @@ fn toggle_hotkey_field(app: &mut settings::AppSettings, target: HotkeyTarget) ->
         HotkeyTarget::FreezeExtraction => Some(&mut app.freeze_extraction_key),
         HotkeyTarget::Freecam => Some(&mut app.freecam_key),
         HotkeyTarget::Aimbot => Some(&mut app.aimbot_key),
+        HotkeyTarget::Cinematic => Some(&mut app.cinematic_key),
         HotkeyTarget::Menu => None,
     }
 }

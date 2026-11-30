@@ -67,7 +67,7 @@ Files the mod creates in the game folder. On the first launch, missing config fi
 | File | Purpose |
 |---|---|
 | `repo_cheat_menu.log` | startup and error log |
-| `repo_cheat_menu.toml` | menu hotkey, aimbot key, closing the menu with Escape, freeze extraction and free camera hotkeys, language, background dimming, ESP colors and text sizes |
+| `repo_cheat_menu.toml` | menu hotkey, aimbot key, closing the menu with Escape, freeze extraction, free camera and cinematic mode hotkeys, language, background dimming, ESP colors and text sizes |
 | `configs/<name>.toml` | settings profiles, including the aimbot target order as `[[aimbot_targets]]` tables; `default` is loaded on startup |
 | `cosmetic_backups/<save>_<date>_<time>.bkp` | backups of the game's cosmetics save file (`MetaSave.es3`) made from the Cosmetics tab |
 
@@ -94,11 +94,12 @@ Menu tabs follow the layout of the original menu. "Host" marks features that wor
   - Movement: infinite stamina, walk/sprint/crouch speed multipliers, infinite jumps, no tumbling from external sources
   - Grab: high strength with an adjustable multiplier (host), unlimited range, no overcharge
   - Upgrades: apply an upgrade lying in the level to yourself, automatic use per upgrade type
+  - Upgrade levels: view and change every upgrade level of any player, applied at once and synced to everyone (host)
   - Health packs: apply a medkit lying in the level to yourself
 - **Entities**
   - Enemies: spawn (host), kill all (host), enemies ignore you (host), no grab time limit (host), ESP mode
   - Players: ESP mode, tumble / kill / revive the selected player (host), switch voice chat between alive and dead
-- **Vision**: better vision, third person, field of view, the game's free camera with optional smoothing and a hotkey, flashlight intensity and angle, flashlight while crouching, full dead head battery
+- **Vision**: better vision, third person, field of view, the game's cinematic mode (hides the HUD) with a hotkey, the game's free camera with optional smoothing and a hotkey, flashlight intensity and angle, flashlight while crouching, full dead head battery
 - **Valuables**: ESP mode within a distance, no damage (host), set all prices to zero or maximum (host), extraction points ESP (the active point turns yellow while frozen), freeze extraction with an optional hotkey (host), activate the next extraction point, pack valuables onto the extraction platform (host) with an optional outline of the packing area, spawn a valuable with a starting price (host)
 - **Items**: full weapon battery (host), laser sight, cosmetic boxes (maximum spawn attempts from the first level, guaranteed spawn: at least one per level or one of each rarity (host), ESP mode colored by rarity, teleport the farthest box (host), spawn a box (host)), spawn items (host)
 - **Aimbot**: aims ranged weapons (melee weapons are not affected) at enemies inside a field of view around the crosshair, by turning the camera, only the weapon (host) or the weapon through the game's "rotate object" control (everyone; the view freezes while it turns), within the weapon range or an own maximum distance, with an optional hold key (mouse buttons 2 to 5 too), smoothing, an on-screen field of view, a check that a shot from the muzzle would reach the enemy, and the target picked as the nearest, the one with the most health or by a custom order of enemy types; no recoil (camera shake for everyone, the push on the weapon for the host)

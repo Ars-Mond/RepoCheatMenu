@@ -629,6 +629,8 @@ settings_table! {
         freecam_key: i32 = 0,
         /// Key that must be held for the aimbot to aim; `0` means it aims whenever a ranged weapon is held. May be a mouse button other than the left one.
         aimbot_key: i32 = 0,
+        /// Hotkey that toggles the game's cinematic mode; `0` means none.
+        cinematic_key: i32 = 0,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
     }
@@ -648,6 +650,7 @@ impl AppSettings {
             &mut self.freeze_extraction_key,
             &mut self.freecam_key,
             &mut self.aimbot_key,
+            &mut self.cinematic_key,
         ] {
             if !is_valid_hotkey(*key) || taken.contains(key) {
                 *key = 0;
