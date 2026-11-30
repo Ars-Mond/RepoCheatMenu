@@ -141,6 +141,9 @@ texts! {
     HealthUpgrade => health_upgrade,
     PlayersCount => players_count,
     Climb => climb,
+    UpgradeLevels => upgrade_levels,
+    ThrowStrength => throw_strength,
+    UpgradeStepHint => upgrade_step_hint,
     HeadBattery => head_battery,
     Unknown => unknown,
 

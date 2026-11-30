@@ -55,6 +55,9 @@ pub(super) const TEXTS: Translation = Translation {
     health_upgrade: "Gesundheit",
     players_count: "Spielerzähler",
     climb: "Klettern",
+    upgrade_levels: "UPGRADE-STUFEN",
+    throw_strength: "Wurfkraft",
+    upgrade_step_hint: "Ändert die Upgrade-Stufe des gewählten Spielers sofort mit ihrer Wirkung; mit gedrückter Umschalttaste um 10. Verfügbar, wenn du Host bist",
     head_battery: "Kopfbatterie",
     unknown: "Unbekannt",
 

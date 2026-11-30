@@ -55,6 +55,9 @@ pub(super) const TEXTS: Translation = Translation {
     health_upgrade: "Salus",
     players_count: "Numerus lusorum",
     climb: "Ascensus",
+    upgrade_levels: "GRADUS AUCTUUM",
+    throw_strength: "Vis iaciendi",
+    upgrade_step_hint: "Gradum auctus lusoris electi statim cum effectu mutat; Shift tenens per 10 mutat. Praesto si hospes es",
     head_battery: "Pila capitis",
     unknown: "Ignotum",
 

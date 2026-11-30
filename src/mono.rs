@@ -1093,7 +1093,17 @@ pub(crate) unsafe fn dictionary_pairs(dict: ObjPtr) -> Vec<(ObjPtr, ObjPtr)> {
     unsafe { dictionary_pairs_inner(dict) }.unwrap_or_default()
 }
 
-unsafe fn dictionary_pairs_inner(dict: ObjPtr) -> Option<Vec<(ObjPtr, ObjPtr)>> {
+/// Returns the live key/value pairs of a `Dictionary<TKey, TValue>` whose keys are reference types and whose values are a value type with the layout of `V`, such as `Dictionary<string, int>` read as `V = i32`.
+///
+/// # Safety
+///
+/// `dict` must be null or a live dictionary with reference type keys and values laid out as `V`.
+pub(crate) unsafe fn dictionary_value_pairs<V: Copy>(dict: ObjPtr) -> Vec<(ObjPtr, V)> {
+    // SAFETY: forwarded from the caller.
+    unsafe { dictionary_pairs_inner(dict) }.unwrap_or_default()
+}
+
+unsafe fn dictionary_pairs_inner<V: Copy>(dict: ObjPtr) -> Option<Vec<(ObjPtr, V)>> {
     if dict.is_null() {
         return None;
     }
@@ -1148,7 +1158,7 @@ unsafe fn dictionary_pairs_inner(dict: ObjPtr) -> Option<Vec<(ObjPtr, ObjPtr)>> 
                 (entry.add(hash).cast::<i32>().read() >= 0).then(|| {
                     (
                         entry.add(key).cast::<ObjPtr>().read(),
-                        entry.add(value).cast::<ObjPtr>().read(),
+                        entry.add(value).cast::<V>().read_unaligned(),
                     )
                 })
             }

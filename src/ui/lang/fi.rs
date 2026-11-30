@@ -55,6 +55,9 @@ pub(super) const TEXTS: Translation = Translation {
     health_upgrade: "Terveys",
     players_count: "Pelaajalaskuri",
     climb: "Kiipeily",
+    upgrade_levels: "PÄIVITYSTEN TASOT",
+    throw_strength: "Heittovoima",
+    upgrade_step_hint: "Muuttaa valitun pelaajan päivityksen tason heti vaikutuksineen; Shift pohjassa muuttaa 10:llä. Käytettävissä, jos olet isäntä",
     head_battery: "Pään akku",
     unknown: "Tuntematon",
 

@@ -12,8 +12,8 @@ use super::lang::{self, Text};
 use super::{HotkeyTarget, Menu, hotkey_name, save_app_settings};
 use crate::game::state::{
     BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, GameView,
-    HealthPackKind, MAX_TOKENS_PER_ADD, ObjectId, PackView, UpgradeKind, UsableItem, push_command,
-    take_backup_result,
+    HealthPackKind, MAX_TOKENS_PER_ADD, ObjectId, PackView, PlayerInfo, UpgradeKind, UsableItem,
+    push_command, take_backup_result,
 };
 use crate::settings::{
     self, AIM_DISTANCE_RANGE, AIM_FOV_RANGE, AIM_SMOOTH_RANGE, AimMode, AimPriority, AimTarget,
@@ -296,6 +296,102 @@ fn upgrade_label(kind: Option<UpgradeKind>) -> Text {
     }
 }
 
+/// The menu label of an upgrade by its internal name in the game's stats, if the menu has one.
+fn upgrade_name_label(name: &str) -> Option<Text> {
+    Some(match name {
+        "CrouchRest" => Text::CrouchRest,
+        "ExtraJump" => Text::ExtraJump,
+        "Range" => Text::Range,
+        "Speed" => Text::SprintSpeed,
+        "Stamina" => Text::Stamina,
+        "Strength" => Text::Strength,
+        "Throw" => Text::ThrowStrength,
+        "Launch" => Text::Launch,
+        "TumbleWings" => Text::Wings,
+        "Health" => Text::HealthUpgrade,
+        "MapPlayerCount" => Text::PlayersCount,
+        "TumbleClimb" => Text::Climb,
+        "DeathHeadBattery" => Text::HeadBattery,
+        _ => return None,
+    })
+}
+
+/// Clicks with Shift held change an upgrade by this many levels.
+const UPGRADE_SHIFT_STEP: i32 = 10;
+
+/// "Upgrade levels": every upgrade of a chosen player with buttons that change its level; host only.
+fn upgrade_editor(ctx: &TabContext<'_>, menu: &mut Menu) {
+    let ui = ctx.ui;
+    let view = ctx.view;
+    if !ctx.section(Text::UpgradeLevels) {
+        return;
+    }
+    let players: Vec<&PlayerInfo> = view
+        .players
+        .iter()
+        .filter(|player| view.upgrade_levels.iter().any(|u| u.player == player.id))
+        .collect();
+    // The choice falls back to the local player, then to the first one, when the chosen player leaves.
+    let mut index = menu
+        .upgrade_player
+        .or(view.local_player)
+        .and_then(|id| players.iter().position(|p| p.id == id))
+        .unwrap_or(0);
+    {
+        let _width = ui.push_item_width(-f32::MIN_POSITIVE);
+        if players.is_empty() {
+            let _disabled = ui.begin_disabled(true);
+            let mut none = 0;
+            ui.combo_simple_string("###upgrade_player", &mut none, &["-"]);
+        } else {
+            let names: Vec<&str> = players.iter().map(|p| p.name.as_str()).collect();
+            ui.combo_simple_string("###upgrade_player", &mut index, &names);
+        }
+    }
+    let Some(player) = players.get(index) else {
+        ui.text_disabled(ctx.t(Text::NotInGame));
+        return;
+    };
+    menu.upgrade_player = Some(player.id);
+    let Some(upgrades) = view.upgrade_levels.iter().find(|u| u.player == player.id) else {
+        return;
+    };
+
+    let host = ctx.host_in_game();
+    let step = if input::is_key_down(VK_SHIFT) {
+        UPGRADE_SHIFT_STEP
+    } else {
+        1
+    };
+    let buttons_at = ui.content_region_avail()[0] * ITEM_WIDTH_SHARE;
+    for upgrade in &upgrades.levels {
+        let label =
+            upgrade_name_label(&upgrade.name).map_or(upgrade.name.as_str(), |text| ctx.t(text));
+        ui.text(label);
+        ui.same_line_with_pos(buttons_at);
+        let _disabled = ui.begin_disabled(!host);
+        if ui.small_button(format!("-###down_{}", upgrade.name)) && upgrade.level > 0 {
+            push_command(Command::ChangeUpgrade {
+                player: player.id,
+                name: upgrade.name.clone(),
+                delta: -step.min(upgrade.level),
+            });
+        }
+        ctx.tooltip(Text::UpgradeStepHint);
+        ui.same_line();
+        ui.text(format!("{:>3}", upgrade.level));
+        ui.same_line();
+        if ui.small_button(format!("+###up_{}", upgrade.name)) {
+            push_command(Command::ChangeUpgrade {
+                player: player.id,
+                name: upgrade.name.clone(),
+                delta: step,
+            });
+        }
+        ctx.tooltip(Text::UpgradeStepHint);
+    }
+}
+
 fn health_pack_label(kind: Option<HealthPackKind>) -> Text {
     match kind {
         Some(HealthPackKind::Small) => Text::Small,
@@ -338,11 +434,11 @@ fn item_buttons<K: Copy>(
 }
 
 /// "Stats": health, movement, grab, upgrades and medkits.
-pub(super) fn stats(ctx: &mut TabContext<'_>) {
+pub(super) fn stats(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
-        &mut (),
-        |ctx, ()| {
+        menu,
+        |ctx, menu| {
             let ui = ctx.ui;
             if ctx.section(Text::Health) {
                 ui.checkbox(ctx.t(Text::Godmode), &mut ctx.cheat.health.godmode);
@@ -381,8 +477,9 @@ pub(super) fn stats(ctx: &mut TabContext<'_>) {
                 ui.checkbox(ctx.t(Text::DontTumble), &mut ctx.cheat.movement.no_tumble);
                 ctx.tooltip(Text::DontTumbleHint);
             }
+            upgrade_editor(ctx, menu);
         },
-        |ctx, ()| {
+        |ctx, _menu| {
             let ui = ctx.ui;
             if ctx.section(Text::Grab) {
                 let mut grab = ctx.cheat.grab;

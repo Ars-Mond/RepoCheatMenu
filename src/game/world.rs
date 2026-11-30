@@ -23,8 +23,8 @@ use super::pack;
 use super::state::{
     self, BackupResult, BoxLimitView, COSMETIC_RARITIES, COSMETIC_RARITY_COLORS, Command,
     CosmeticInfo, CosmeticStage, CosmeticsView, EspFrame, EspMarker, FreecamView, GameView,
-    HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts, ObjectId, PlayerInfo, ScreenRect,
-    UpgradeKind, UsableItem,
+    HealthPackKind, LevelInfo, MAX_TOKENS_PER_ADD, MarkerParts, ObjectId, PlayerInfo,
+    PlayerUpgrades, ScreenRect, UpgradeKind, UpgradeLevel, UsableItem,
 };
 use super::unity::{
     self, Application, Behaviour, Bounds, CallError, CallResult, Camera, Collider, Color,
@@ -877,6 +877,14 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
         }
         Command::TeleportFarthestBox if host_in_game => teleport_farthest_box(),
         Command::SpawnCosmeticBox(rarity) if host_in_game => spawn_cosmetic_box(rarity),
+        Command::ChangeUpgrade {
+            player,
+            ref name,
+            delta,
+        } if host_in_game => match player_by_id(player) {
+            Some(player) => change_upgrade(player, name, delta),
+            None => Ok(()),
+        },
         Command::SetCurrency(value) if host_in_game => {
             // SAFETY: the static field address was resolved at startup.
             let pun = PunManager(require(
@@ -897,6 +905,116 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
         }
         // Host-only commands are ignored on clients, mirroring the disabled buttons.
         _ => Ok(()),
+    }
+}
+
+/// Upgrade levels of every player, read from the `StatsManager.playerUpgrade*` dictionaries of steam id to level; the names are the field names without that prefix, sorted.
+///
+/// The game also lists these dictionaries in `dictionaryOfDictionaries`, but that is a `SortedDictionary`, a tree that [`mono::dictionary_pairs`] cannot walk, so the fields are read directly.
+fn upgrade_levels() -> Vec<PlayerUpgrades> {
+    // SAFETY: the static field address was resolved at startup.
+    let Some(stats) = (unsafe { read_static(StatsManager::instance()) }).non_null() else {
+        return Vec::new();
+    };
+    let fields = [
+        ("CrouchRest", stats.player_upgrade_crouch_rest()),
+        (
+            "DeathHeadBattery",
+            stats.player_upgrade_death_head_battery(),
+        ),
+        ("ExtraJump", stats.player_upgrade_extra_jump()),
+        ("Health", stats.player_upgrade_health()),
+        ("Launch", stats.player_upgrade_launch()),
+        ("MapPlayerCount", stats.player_upgrade_map_player_count()),
+        ("Range", stats.player_upgrade_range()),
+        ("Speed", stats.player_upgrade_speed()),
+        ("Stamina", stats.player_upgrade_stamina()),
+        ("Strength", stats.player_upgrade_strength()),
+        ("Throw", stats.player_upgrade_throw()),
+        ("TumbleClimb", stats.player_upgrade_tumble_climb()),
+        ("TumbleWings", stats.player_upgrade_tumble_wings()),
+    ];
+    let upgrades: Vec<(String, Vec<(String, i32)>)> = fields
+        .into_iter()
+        .map(|(name, field)| {
+            // SAFETY: `stats` is live; each field holds null or a live Dictionary<string, int>, copied before any managed call.
+            let levels = unsafe { mono::dictionary_value_pairs::<i32>(read(field)) }
+                .into_iter()
+                // SAFETY: the keys are null or live strings.
+                .filter_map(|(steam, level)| Some((unsafe { mono::read_string(steam) }?, level)))
+                .collect();
+            (name.to_owned(), levels)
+        })
+        .collect();
+
+    players()
+        .into_iter()
+        .filter(|player| !player.0.is_null())
+        .filter_map(|player| {
+            // SAFETY: `player` is in the live player list; the field holds null or a string.
+            let steam = unsafe { mono::read_string(read(player.steam_id())) }
+                .filter(|id| !id.is_empty())?;
+            let levels = upgrades
+                .iter()
+                .map(|(name, table)| UpgradeLevel {
+                    name: name.clone(),
+                    level: table
+                        .iter()
+                        .find(|(id, _)| *id == steam)
+                        .map_or(0, |(_, level)| *level),
+                })
+                .collect();
+            Some(PlayerUpgrades {
+                player: player.0 as ObjectId,
+                levels,
+            })
+        })
+        .collect()
+}
+
+/// Changes an upgrade of `player` by `delta` levels through the game's tester command, which applies the effect at once (health, stamina, strength and so on); host only.
+///
+/// In multiplayer the RPC goes to everyone, so every client updates its copy of the stats; the game accepts it only from the host.
+fn change_upgrade(player: PlayerAvatar, name: &str, delta: i32) -> CallResult<()> {
+    // SAFETY: `player` is in the live player list; the field holds null or a string.
+    let steam = unsafe { mono::read_string(read(player.steam_id())) }
+        .filter(|id| !id.is_empty())
+        .ok_or(CallError::Null("PlayerAvatar.steamID"))?;
+    // SAFETY: the static field address was resolved at startup.
+    let pun = PunManager(require(
+        unsafe { read_static(PunManager::instance()) }.0,
+        "PunManager",
+    )?);
+    let steam = require(mono::new_string(&steam), "steam id")?;
+    let name = require(mono::new_string(name), "upgrade name")?;
+    if SemiFunc::multiplayer()? {
+        // SAFETY: main thread; the items are live strings and a boxed Int32.
+        let parameters = unsafe {
+            let delta = mono::box_value(unity::int32_class(), &delta);
+            mono::new_object_array(&[steam, name, require(delta, "boxed delta")?])
+        };
+        // SAFETY: `pun` is live; the field holds its PhotonView.
+        let view = unsafe { read(pun.photon_view()) };
+        return view.send_rpc(
+            "TesterUpgradeCommandRPC",
+            unity::RPC_TARGET_ALL,
+            require(parameters, "RPC parameters")?,
+        );
+    }
+    // In single-player the RPC method is called directly, with an empty message info, as the game itself does.
+    // SAFETY: main thread; allocating a value type class yields a boxed, zeroed PhotonMessageInfo.
+    let info = require(
+        unsafe { mono::alloc_object(unity::photon_message_info_class()) },
+        "PhotonMessageInfo",
+    )?;
+    // SAFETY: main thread; `TesterUpgradeCommandRPC` is `void (PunManager, string, string, int, PhotonMessageInfo)` and takes the struct boxed in the thunk.
+    unsafe {
+        call_thunk!(
+            PunManager::tester_upgrade_command_rpc(),
+            "PunManager.TesterUpgradeCommandRPC",
+            fn(PunManager, ObjPtr, ObjPtr, i32, ObjPtr) -> (),
+            (pun, steam, name, delta, info)
+        )
     }
 }
 
@@ -1405,6 +1523,7 @@ fn build_view() -> GameView {
     };
 
     if let Some(avatar) = local_avatar() {
+        view.local_player = Some(avatar.0 as ObjectId);
         // SAFETY: `avatar` is live; nested fields hold null or live objects.
         unsafe {
             view.local_dead = flag(read(avatar.dead_set())) || flag(read(avatar.is_disabled()));
@@ -1435,6 +1554,7 @@ fn build_view() -> GameView {
             disabled: flag(unsafe { read(player.is_disabled()) }),
         })
         .collect();
+    view.upgrade_levels = upgrade_levels();
 
     let (upgrades, packs) = {
         let items = lock(&FRAME_ITEMS);

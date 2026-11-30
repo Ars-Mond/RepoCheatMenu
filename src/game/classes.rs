@@ -456,6 +456,19 @@ mono_class! {
     /// `StatsManager`.
     pub(crate) struct StatsManager in stats_manager = (ASM, c"", c"StatsManager") {
         field item_dictionary: ObjPtr = c"itemDictionary";
+        field player_upgrade_crouch_rest: ObjPtr = c"playerUpgradeCrouchRest";
+        field player_upgrade_death_head_battery: ObjPtr = c"playerUpgradeDeathHeadBattery";
+        field player_upgrade_extra_jump: ObjPtr = c"playerUpgradeExtraJump";
+        field player_upgrade_health: ObjPtr = c"playerUpgradeHealth";
+        field player_upgrade_launch: ObjPtr = c"playerUpgradeLaunch";
+        field player_upgrade_map_player_count: ObjPtr = c"playerUpgradeMapPlayerCount";
+        field player_upgrade_range: ObjPtr = c"playerUpgradeRange";
+        field player_upgrade_speed: ObjPtr = c"playerUpgradeSpeed";
+        field player_upgrade_stamina: ObjPtr = c"playerUpgradeStamina";
+        field player_upgrade_strength: ObjPtr = c"playerUpgradeStrength";
+        field player_upgrade_throw: ObjPtr = c"playerUpgradeThrow";
+        field player_upgrade_tumble_climb: ObjPtr = c"playerUpgradeTumbleClimb";
+        field player_upgrade_tumble_wings: ObjPtr = c"playerUpgradeTumbleWings";
         static instance: StatsManager = c"instance";
         method get_run_stat_currency = (c"GetRunStatCurrency", Params(0));
     }
@@ -464,8 +477,10 @@ mono_class! {
 mono_class! {
     /// `PunManager`.
     pub(crate) struct PunManager in pun_manager = (ASM, c"", c"PunManager") {
+        field photon_view: PhotonView = c"photonView";
         static instance: PunManager = c"instance";
         method set_run_stat_set = (c"SetRunStatSet", Params(2));
+        method tester_upgrade_command_rpc = (c"TesterUpgradeCommandRPC", Params(4));
     }
 }
 

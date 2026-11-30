@@ -55,6 +55,9 @@ pub(super) const TEXTS: Translation = Translation {
     health_upgrade: "生命值",
     players_count: "玩家计数",
     climb: "攀爬",
+    upgrade_levels: "升级等级",
+    throw_strength: "投掷力量",
+    upgrade_step_hint: "立即更改所选玩家的升级等级及其效果；按住 Shift 每次更改 10 级。仅限房主",
     head_battery: "头部电量",
     unknown: "未知",
 

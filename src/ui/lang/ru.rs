@@ -55,6 +55,9 @@ pub(super) const TEXTS: Translation = Translation {
     health_upgrade: "Здоровье",
     players_count: "Счётчик игроков",
     climb: "Карабканье",
+    upgrade_levels: "УРОВНИ УЛУЧШЕНИЙ",
+    throw_strength: "Сила броска",
+    upgrade_step_hint: "Сразу меняет уровень улучшения выбранного игрока вместе с его эффектом; с зажатым Shift меняет на 10. Доступно, если вы хост",
     head_battery: "Заряд головы",
     unknown: "Неизвестное",
 

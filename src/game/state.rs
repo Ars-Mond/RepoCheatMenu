@@ -266,6 +266,22 @@ pub(crate) struct PlayerInfo {
     pub(crate) disabled: bool,
 }
 
+/// The level of one upgrade.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UpgradeLevel {
+    /// The game's internal upgrade name, such as `Health` or `TumbleWings`.
+    pub(crate) name: String,
+    pub(crate) level: i32,
+}
+
+/// The upgrade levels of one player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PlayerUpgrades {
+    pub(crate) player: ObjectId,
+    /// Every upgrade the game tracks, sorted by name.
+    pub(crate) levels: Vec<UpgradeLevel>,
+}
+
 /// A level in the run rotation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LevelInfo {
@@ -284,6 +300,10 @@ pub(crate) struct GameView {
     pub(crate) local_health: Option<(i32, i32)>,
     pub(crate) local_dead: bool,
     pub(crate) players: Vec<PlayerInfo>,
+    /// Id of the local player in [`GameView::players`], once it exists.
+    pub(crate) local_player: Option<ObjectId>,
+    /// Upgrade levels of the players whose steam id is known.
+    pub(crate) upgrade_levels: Vec<PlayerUpgrades>,
     /// Whether the local voice chat uses the dead players mixer, once the voice chat is ready.
     pub(crate) voice_dead_mixer: Option<bool>,
     pub(crate) upgrades: Vec<UsableItem<UpgradeKind>>,
@@ -457,6 +477,12 @@ pub(crate) enum Command {
     TeleportFarthestBox,
     SpawnCosmeticBox(usize),
     SetCurrency(i32),
+    /// Changes an upgrade of a player by `delta` levels; host only.
+    ChangeUpgrade {
+        player: ObjectId,
+        name: String,
+        delta: i32,
+    },
 }
 
 static COMMANDS: Mutex<Vec<Command>> = Mutex::new(Vec::new());

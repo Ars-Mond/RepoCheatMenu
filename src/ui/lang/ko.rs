@@ -55,6 +55,9 @@ pub(super) const TEXTS: Translation = Translation {
     health_upgrade: "체력",
     players_count: "플레이어 수",
     climb: "등반",
+    upgrade_levels: "업그레이드 레벨",
+    throw_strength: "던지기 힘",
+    upgrade_step_hint: "선택한 플레이어의 업그레이드 레벨을 효과와 함께 즉시 바꿉니다. Shift를 누르고 있으면 10씩 바뀝니다. 호스트 전용",
     head_battery: "머리 배터리",
     unknown: "알 수 없음",
 

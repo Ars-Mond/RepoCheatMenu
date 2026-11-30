@@ -55,6 +55,9 @@ pub(super) const TEXTS: Translation = Translation {
     health_upgrade: "Здравље",
     players_count: "Број играча",
     climb: "Пењање",
+    upgrade_levels: "НИВОИ ПОБОЉШАЊА",
+    throw_strength: "Снага бацања",
+    upgrade_step_hint: "Одмах мења ниво побољшања изабраног играча заједно са ефектом; уз притиснут Shift мења за 10. Доступно ако си домаћин",
     head_battery: "Батерија главе",
     unknown: "Непознато",
 

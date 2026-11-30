@@ -119,6 +119,8 @@ pub(crate) struct Menu {
     aim_type_selected: Option<String>,
     /// Row picked in the aimbot's target order.
     aim_order_selected: Option<usize>,
+    /// Player whose upgrades the upgrade editor shows; `None` shows the local player.
+    upgrade_player: Option<ObjectId>,
 }
 
 impl Menu {
@@ -156,6 +158,7 @@ impl Menu {
             backup_status: None,
             aim_type_selected: None,
             aim_order_selected: None,
+            upgrade_player: None,
         };
         menu.refresh_profiles();
         menu
@@ -446,7 +449,7 @@ impl ImguiRenderLoop for Menu {
                         cheat: &mut cheat,
                     };
                     match index {
-                        0 => tabs::stats(&mut ctx),
+                        0 => tabs::stats(self, &mut ctx),
                         1 => tabs::entities(self, &mut ctx),
                         2 => tabs::vision(self, &mut ctx),
                         3 => tabs::valuables(self, &mut ctx),

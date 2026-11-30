@@ -200,6 +200,9 @@ pub(crate) struct RaycastHit {
 /// Classes and vtables of the value types passed to thunks.
 struct ValueTypes {
     single: usize,
+    int32: usize,
+    /// Class of `Photon.Pun.PhotonMessageInfo`, the last parameter of every RPC method.
+    photon_message_info: usize,
     vector3: (usize, usize),
     quaternion: usize,
     color: usize,
@@ -233,6 +236,16 @@ pub(crate) fn single_class() -> *mut MonoClass {
     value_types().single as *mut MonoClass
 }
 
+/// Class of `System.Int32`, for heap boxing of RPC arguments.
+pub(crate) fn int32_class() -> *mut MonoClass {
+    value_types().int32 as *mut MonoClass
+}
+
+/// Class of `Photon.Pun.PhotonMessageInfo`, to pass an empty message info when an RPC method is called directly.
+pub(crate) fn photon_message_info_class() -> *mut MonoClass {
+    value_types().photon_message_info as *mut MonoClass
+}
+
 /// Class of `UnityEngine.Vector3`, for heap boxing of RPC arguments.
 pub(crate) fn vector3_class() -> *mut MonoClass {
     value_types().vector3.0 as *mut MonoClass
@@ -242,9 +255,12 @@ fn resolve_value_types() -> Result<(), MonoError> {
     let core = Image::find(c"UnityEngine.CoreModule")?;
     let physics = Image::find(c"UnityEngine.PhysicsModule")?;
     let corlib = Image::find(c"mscorlib")?;
+    let photon = Image::find(c"PhotonUnityNetworking")?;
     let vector3 = core.class(c"UnityEngine", c"Vector3")?;
     let types = ValueTypes {
         single: corlib.class(c"System", c"Single")?.raw() as usize,
+        int32: corlib.class(c"System", c"Int32")?.raw() as usize,
+        photon_message_info: photon.class(c"Photon.Pun", c"PhotonMessageInfo")?.raw() as usize,
         vector3: (vector3.raw() as usize, vector3.vtable()? as usize),
         quaternion: core.class(c"UnityEngine", c"Quaternion")?.vtable()? as usize,
         color: core.class(c"UnityEngine", c"Color")?.vtable()? as usize,
