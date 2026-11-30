@@ -259,6 +259,8 @@ pub(super) const TEXTS: Translation = Translation {
     clear_hotkey: "Poista pikanäppäin",
     darken_background: "Tummenna näyttö valikon takana",
     close_on_escape: "Sulje valikko Escape-näppäimellä",
+    reset_window: "Palauta ikkunan sijainti ja koko",
+    reset_window_hint: "Valikko muistaa, mihin sen siirsit ja kuinka suureksi; tämä palauttaa sen vasempaan yläkulmaan oletuskokoon",
     esp_colors: "ESP-VÄRIT JA TEKSTI",
     color_enemies: "Viholliset",
     color_players: "Pelaajat",

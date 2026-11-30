@@ -259,6 +259,8 @@ pub(super) const TEXTS: Translation = Translation {
     clear_hotkey: "Hotkey entfernen",
     darken_background: "Bildschirm hinter dem Menü abdunkeln",
     close_on_escape: "Menü mit Escape schließen",
+    reset_window: "Fensterposition und -größe zurücksetzen",
+    reset_window_hint: "Das Menü merkt sich, wo du es platziert hast und wie groß es ist; dies setzt es oben links in Standardgröße zurück",
     esp_colors: "ESP-FARBEN UND TEXT",
     color_enemies: "Gegner",
     color_players: "Spieler",

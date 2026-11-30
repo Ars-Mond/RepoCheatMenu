@@ -259,6 +259,8 @@ pub(super) const TEXTS: Translation = Translation {
     clear_hotkey: "Уклони пречицу",
     darken_background: "Затамни екран иза менија",
     close_on_escape: "Затвори мени тастером Escape",
+    reset_window: "Врати положај и величину прозора",
+    reset_window_hint: "Мени памти где си га ставио и колики је; ово га враћа у горњи леви угао са подразумеваном величином",
     esp_colors: "ESP БОЈЕ И ТЕКСТ",
     color_enemies: "Непријатељи",
     color_players: "Играчи",

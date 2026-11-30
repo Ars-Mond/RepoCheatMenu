@@ -259,6 +259,8 @@ pub(super) const TEXTS: Translation = Translation {
     clear_hotkey: "Убрать клавишу",
     darken_background: "Затемнять экран позади меню",
     close_on_escape: "Закрывать меню клавишей Escape",
+    reset_window: "Сбросить положение и размер окна",
+    reset_window_hint: "Меню запоминает, где оно стоит и какого размера; эта кнопка возвращает его в левый верхний угол с размером по умолчанию",
     esp_colors: "ЦВЕТА И ТЕКСТ ESP",
     color_enemies: "Враги",
     color_players: "Игроки",

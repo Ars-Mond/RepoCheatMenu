@@ -445,6 +445,29 @@ mod tests {
     }
 
     #[test]
+    fn menu_window_round_trips_and_is_optional() {
+        let mut app = AppSettings::DEFAULT;
+        let plain = toml::to_string(&app).expect("defaults encode");
+        assert!(!plain.contains("menu_window"));
+        assert_eq!(parse_app(&plain).expect("defaults parse").menu_window, None);
+
+        app.menu_window = Some(settings::WindowLayout {
+            x: 120.0,
+            y: 40.0,
+            width: 900.0,
+            height: 640.0,
+        });
+        let text = toml::to_string(&app).expect("layout encodes");
+        assert_eq!(
+            parse_app(&text).expect("layout parses").menu_window,
+            app.menu_window
+        );
+
+        let broken = "[menu_window]\nx = 0.0\ny = 0.0\nwidth = 10.0\nheight = 10.0\n";
+        assert_eq!(parse_app(broken).expect("valid TOML").menu_window, None);
+    }
+
+    #[test]
     fn profile_names_cannot_escape_directory() {
         assert!(is_valid_profile_name("default"));
         assert!(is_valid_profile_name("My profile_2"));

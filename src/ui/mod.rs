@@ -88,6 +88,8 @@ pub(crate) struct Menu {
     freeze_key_was_down: bool,
     freecam_key_was_down: bool,
     cinematic_key_was_down: bool,
+    /// Applies the saved window layout, or the default one, on the next frame: set at startup and by "reset window".
+    restore_window: bool,
     /// The hotkey that the next key press is assigned to.
     capturing: Option<HotkeyTarget>,
     icons: esp::Icons,
@@ -135,6 +137,7 @@ impl Menu {
             freeze_key_was_down: false,
             freecam_key_was_down: false,
             cinematic_key_was_down: false,
+            restore_window: true,
             capturing: None,
             icons: esp::Icons::default(),
             profiles: Vec::new(),
@@ -334,6 +337,45 @@ fn range_pairs(chars: &[char]) -> Vec<u32> {
     ranges
 }
 
+/// Layout of the menu window before the user moves or resizes it.
+const DEFAULT_WINDOW: settings::WindowLayout = settings::WindowLayout {
+    x: 60.0,
+    y: 60.0,
+    width: 860.0,
+    height: 600.0,
+};
+
+/// Saves the position and size of the current window once the user has moved or resized it, if they differ from `saved`.
+///
+/// Nothing is written while a mouse button is held, so a drag is saved once when it ends rather than every frame.
+fn remember_window_layout(ui: &Ui, saved: Option<settings::WindowLayout>) {
+    if ui.is_any_mouse_down() {
+        return;
+    }
+    let ([x, y], [width, height]) = (ui.window_pos(), ui.window_size());
+    let layout = settings::WindowLayout {
+        x,
+        y,
+        width,
+        height,
+    };
+    let unchanged = saved.unwrap_or(DEFAULT_WINDOW);
+    let moved = [
+        layout.x - unchanged.x,
+        layout.y - unchanged.y,
+        layout.width - unchanged.width,
+        layout.height - unchanged.height,
+    ]
+    .iter()
+    .any(|delta| delta.abs() >= 1.0);
+    if moved && layout.is_valid() {
+        let mut app = settings::app();
+        app.menu_window = Some(layout);
+        settings::set_app(app);
+        save_app_settings();
+    }
+}
+
 /// Saves app preferences, logging failures.
 fn save_app_settings() {
     if let Err(e) = config::save_app() {
@@ -443,38 +485,52 @@ impl ImguiRenderLoop for Menu {
             env!("CARGO_PKG_VERSION"),
             crate::repo_version()
         );
-        ui.window(title)
-            .size([860.0, 600.0], Condition::FirstUseEver)
-            .collapsible(false)
-            .build(|| {
-                let Some(_tabs) = ui.tab_bar("tabs") else {
-                    return;
+        // The saved layout (or the default one after a reset) is applied once; afterwards the user moves the window freely.
+        let mut window = ui.window(title).collapsible(false);
+        if std::mem::take(&mut self.restore_window) {
+            let layout = app
+                .menu_window
+                .unwrap_or(DEFAULT_WINDOW)
+                .fitted(ui.io().display_size);
+            window = window
+                .position([layout.x, layout.y], Condition::Always)
+                .size([layout.width, layout.height], Condition::Always);
+        } else {
+            window = window.size(
+                [DEFAULT_WINDOW.width, DEFAULT_WINDOW.height],
+                Condition::FirstUseEver,
+            );
+        }
+        window.build(|| {
+            remember_window_layout(ui, app.menu_window);
+            let Some(_tabs) = ui.tab_bar("tabs") else {
+                return;
+            };
+            for (index, (title, id)) in TABS.iter().enumerate() {
+                // `###id` keeps tab identity stable when the language changes the visible label.
+                let Some(_tab) = ui.tab_item(format!("{}###{id}", title.get(lang))) else {
+                    continue;
                 };
-                for (index, (title, id)) in TABS.iter().enumerate() {
-                    // `###id` keeps tab identity stable when the language changes the visible label.
-                    let Some(_tab) = ui.tab_item(format!("{}###{id}", title.get(lang))) else {
-                        continue;
-                    };
-                    let mut ctx = tabs::TabContext {
-                        ui,
-                        lang,
-                        view: &view,
-                        cheat: &mut cheat,
-                    };
-                    match index {
-                        0 => tabs::stats(self, &mut ctx),
-                        1 => tabs::entities(self, &mut ctx),
-                        2 => tabs::vision(self, &mut ctx),
-                        3 => tabs::valuables(self, &mut ctx),
-                        4 => tabs::items(self, &mut ctx),
-                        5 => tabs::aimbot(self, &mut ctx),
-                        6 => tabs::level(&mut ctx),
-                        7 => tabs::misc(self, &mut ctx),
-                        8 => tabs::cosmetics(self, &mut ctx),
-                        _ => tabs::settings(self, &mut ctx),
-                    }
+                let mut ctx = tabs::TabContext {
+                    ui,
+                    lang,
+                    view: &view,
+                    cheat: &mut cheat,
+                };
+                match index {
+                    0 => tabs::stats(self, &mut ctx),
+                    1 => tabs::entities(self, &mut ctx),
+                    2 => tabs::vision(self, &mut ctx),
+                    3 => tabs::valuables(self, &mut ctx),
+                    4 => tabs::items(self, &mut ctx),
+                    5 => tabs::aimbot(self, &mut ctx),
+                    6 => tabs::level(&mut ctx),
+                    7 => tabs::misc(self, &mut ctx),
+                    8 => tabs::cosmetics(self, &mut ctx),
+                    _ => tabs::settings(self, &mut ctx),
                 }
-            });
+            }
+        });
 
         // The settings tab may replace the settings itself (load, reset), so only widget edits are written back.
         if cheat != before {

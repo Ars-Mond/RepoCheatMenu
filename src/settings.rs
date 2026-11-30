@@ -652,6 +652,51 @@ settings_table! {
         cinematic_key: i32 = 0,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
+        /// Position and size of the menu window, saved when the user moves or resizes it; `None` uses the default layout.
+        menu_window: Option<WindowLayout> = None,
+    }
+}
+
+/// Position and size of a window in screen pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct WindowLayout {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+impl WindowLayout {
+    /// Smallest window side kept from a saved layout, in pixels.
+    pub(crate) const MIN_SIDE: f32 = 200.0;
+
+    /// Whether every value is finite and the window is not smaller than [`WindowLayout::MIN_SIDE`].
+    #[must_use]
+    pub(crate) fn is_valid(self) -> bool {
+        [self.x, self.y, self.width, self.height]
+            .iter()
+            .all(|v| v.is_finite())
+            && self.width >= Self::MIN_SIDE
+            && self.height >= Self::MIN_SIDE
+    }
+
+    /// The layout moved and shrunk to fit a `display` of `[width, height]` pixels, so a window saved on a larger screen stays reachable.
+    #[must_use]
+    pub(crate) fn fitted(self, display: [f32; 2]) -> Self {
+        let width = self
+            .width
+            .min(display[0])
+            .max(Self::MIN_SIDE.min(display[0]));
+        let height = self
+            .height
+            .min(display[1])
+            .max(Self::MIN_SIDE.min(display[1]));
+        Self {
+            x: self.x.clamp(0.0, (display[0] - width).max(0.0)),
+            y: self.y.clamp(0.0, (display[1] - height).max(0.0)),
+            width,
+            height,
+        }
     }
 }
 
@@ -679,6 +724,7 @@ impl AppSettings {
         }
         self.esp_colors = self.esp_colors.clamped();
         self.esp_text_sizes = self.esp_text_sizes.clamped();
+        self.menu_window = self.menu_window.filter(|layout| layout.is_valid());
         self
     }
 }
@@ -784,6 +830,44 @@ mod tests {
         assert_eq!(app.validated().freeze_extraction_key, 0);
         app.freeze_extraction_key = 0x1FF;
         assert_eq!(app.validated().freeze_extraction_key, 0);
+    }
+
+    #[test]
+    fn window_layout_fits_a_smaller_screen() {
+        let layout = WindowLayout {
+            x: 2400.0,
+            y: 1300.0,
+            width: 900.0,
+            height: 700.0,
+        };
+        let fitted = layout.fitted([1920.0, 1080.0]);
+        assert_eq!(
+            fitted,
+            WindowLayout {
+                x: 1020.0,
+                y: 380.0,
+                width: 900.0,
+                height: 700.0,
+            }
+        );
+        let huge = WindowLayout {
+            x: -50.0,
+            y: 0.0,
+            width: 5000.0,
+            height: 5000.0,
+        };
+        let fitted = huge.fitted([1280.0, 720.0]);
+        assert_eq!(
+            (fitted.x, fitted.width, fitted.height),
+            (0.0, 1280.0, 720.0)
+        );
+        assert!(
+            !WindowLayout {
+                width: f32::NAN,
+                ..layout
+            }
+            .is_valid()
+        );
     }
 
     #[test]

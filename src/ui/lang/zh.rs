@@ -259,6 +259,8 @@ pub(super) const TEXTS: Translation = Translation {
     clear_hotkey: "移除热键",
     darken_background: "菜单后方屏幕变暗",
     close_on_escape: "按 Escape 关闭菜单",
+    reset_window: "重置窗口位置和大小",
+    reset_window_hint: "菜单会记住你放置的位置和大小；此按钮会把它放回左上角并恢复默认大小",
     esp_colors: "ESP 颜色与文字",
     color_enemies: "敌人",
     color_players: "玩家",

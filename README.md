@@ -67,7 +67,7 @@ Files the mod creates in the game folder. On the first launch, missing config fi
 | File | Purpose |
 |---|---|
 | `repo_cheat_menu.log` | startup and error log |
-| `repo_cheat_menu.toml` | menu hotkey, aimbot key, closing the menu with Escape, freeze extraction, free camera and cinematic mode hotkeys, language, background dimming, ESP colors and text sizes |
+| `repo_cheat_menu.toml` | menu hotkey, aimbot key, closing the menu with Escape, freeze extraction, free camera and cinematic mode hotkeys, language, background dimming, ESP colors and text sizes, menu window position and size |
 | `configs/<name>.toml` | settings profiles, including the aimbot target order as `[[aimbot_targets]]` tables; `default` is loaded on startup |
 | `cosmetic_backups/<save>_<date>_<time>.bkp` | backups of the game's cosmetics save file (`MetaSave.es3`) made from the Cosmetics tab |
 

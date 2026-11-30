@@ -345,6 +345,8 @@ texts! {
     ClearHotkey => clear_hotkey,
     DarkenBackground => darken_background,
     CloseOnEscape => close_on_escape,
+    ResetWindow => reset_window,
+    ResetWindowHint => reset_window_hint,
     EspColors => esp_colors,
     ColorEnemies => color_enemies,
     ColorPlayers => color_players,

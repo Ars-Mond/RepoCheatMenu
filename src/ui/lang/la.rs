@@ -259,6 +259,8 @@ pub(super) const TEXTS: Translation = Translation {
     clear_hotkey: "Clavem removere",
     darken_background: "Scaenam post indicem obscurare",
     close_on_escape: "Indicem per Escape claudere",
+    reset_window: "Locum et magnitudinem fenestrae restituere",
+    reset_window_hint: "Index meminit ubi eum posueris et quantus sit; hoc eum in angulum sinistrum superiorem magnitudine solita reducit",
     esp_colors: "COLORES ET TEXTUS ESP",
     color_enemies: "Hostes",
     color_players: "Lusores",

@@ -1864,6 +1864,14 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         ui.text(ctx.t(Text::MenuHotkey));
         ui.checkbox(ctx.t(Text::DarkenBackground), &mut app.darken_background);
         ui.checkbox(ctx.t(Text::CloseOnEscape), &mut app.close_on_escape);
+        if ctx.wide_button(ctx.t(Text::ResetWindow), true) {
+            let mut current = settings::app();
+            current.menu_window = None;
+            settings::set_app(current);
+            save_app_settings();
+            menu.restore_window = true;
+        }
+        ctx.tooltip(Text::ResetWindowHint);
     }
 
     if ctx.section(Text::EspColors) {

@@ -259,6 +259,8 @@ pub(super) const TEXTS: Translation = Translation {
     clear_hotkey: "ホットキーを削除",
     darken_background: "メニューの背後の画面を暗くする",
     close_on_escape: "Escapeでメニューを閉じる",
+    reset_window: "ウィンドウの位置とサイズをリセット",
+    reset_window_hint: "メニューは置いた場所と大きさを記憶します。このボタンで左上の隅に既定のサイズで戻します",
     esp_colors: "ESPの色とテキスト",
     color_enemies: "敵",
     color_players: "プレイヤー",

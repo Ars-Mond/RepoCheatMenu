@@ -259,6 +259,8 @@ pub(super) const TEXTS: Translation = Translation {
     clear_hotkey: "단축키 제거",
     darken_background: "메뉴 뒤 화면 어둡게",
     close_on_escape: "Escape로 메뉴 닫기",
+    reset_window: "창 위치와 크기 초기화",
+    reset_window_hint: "메뉴는 놓은 위치와 크기를 기억합니다. 이 버튼은 메뉴를 왼쪽 위 모서리의 기본 크기로 되돌립니다",
     esp_colors: "ESP 색상 및 텍스트",
     color_enemies: "적",
     color_players: "플레이어",
