@@ -18,7 +18,7 @@ use crate::game::state::{
 use crate::settings::{
     self, AIM_DISTANCE_RANGE, AIM_FOV_RANGE, AIM_SMOOTH_RANGE, AimMode, AimPriority, AimTarget,
     BoxSpawn, CheatSettings, ESP_TEXT_SIZE_RANGE, EspColors, EspMode, EspTextSizes,
-    GRAB_STRENGTH_RANGE, Language,
+    GRAB_STRENGTH_RANGE, Language, MAX_PLAYERS_RANGE,
 };
 use crate::{backup, config, input};
 
@@ -1290,7 +1290,46 @@ fn aim_order(ctx: &mut TabContext<'_>, menu: &mut Menu) {
     }
 }
 
-/// "Miscellaneous": truck, save files and currency.
+/// The lobby size: the current one, and the optional size the mod keeps; the slider shows only while it is on.
+fn lobby(ctx: &mut TabContext<'_>) {
+    let ui = ctx.ui;
+    let current = ctx
+        .view
+        .max_players
+        .map_or_else(|| "-".to_owned(), |(current, _)| current.to_string());
+    ui.text(format!("{}: {current}", ctx.t(Text::CurrentMaxPlayers)));
+    let mut lobby = ctx.cheat.lobby;
+    {
+        let _disabled = ui.begin_disabled(ctx.view.is_client);
+        ui.checkbox(ctx.t(Text::LimitPlayers), &mut lobby.limit_players);
+    }
+    ctx.tooltip(Text::LimitPlayersHint);
+    if lobby.limit_players {
+        let _disabled = ui.begin_disabled(ctx.view.is_client);
+        let display = lobby.max_players.to_string();
+        ctx.slider(
+            Text::MaxPlayers,
+            *MAX_PLAYERS_RANGE.start(),
+            *MAX_PLAYERS_RANGE.end(),
+            &mut lobby.max_players,
+            &display,
+        );
+        // Photon may allow fewer players than asked for; the game caps the size at its limit.
+        if let Some((_, limit)) = ctx
+            .view
+            .max_players
+            .filter(|&(_, limit)| lobby.max_players > limit)
+        {
+            ui.text_colored(
+                [1.0, 0.75, 0.2, 1.0],
+                format!("{}: {limit}", ctx.t(Text::PhotonPlayerLimit)),
+            );
+        }
+    }
+    ctx.cheat.lobby = lobby;
+}
+
+/// "Miscellaneous": truck, save files, lobby size and currency.
 pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
@@ -1308,6 +1347,9 @@ pub(super) fn misc(menu: &mut Menu, ctx: &mut TabContext<'_>) {
             if ctx.section(Text::Saves) {
                 ui.checkbox(ctx.t(Text::UnlimitedSaves), &mut ctx.cheat.saves.unlimited);
                 ctx.tooltip(Text::UnlimitedSavesHint);
+            }
+            if ctx.section(Text::Lobby) {
+                lobby(ctx);
             }
         },
         |ctx, menu| {

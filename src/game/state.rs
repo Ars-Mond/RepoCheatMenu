@@ -315,6 +315,8 @@ pub(crate) struct GameView {
     pub(crate) gun_range: Option<f32>,
     /// Whether the game's cinematic mode is on, while a level is played.
     pub(crate) cinematic: Option<bool>,
+    /// `(current, Photon limit)` of the lobby size, once the game manager exists.
+    pub(crate) max_players: Option<(i32, i32)>,
     pub(crate) item_names: Vec<String>,
     pub(crate) valuable_names: Vec<String>,
     pub(crate) levels: Vec<LevelInfo>,

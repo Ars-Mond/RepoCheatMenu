@@ -249,6 +249,16 @@ mono_class! {
 }
 
 mono_class! {
+    /// `GameManager`: game mode and lobby size.
+    pub(crate) struct GameManager in game_manager = (ASM, c"", c"GameManager") {
+        field max_players: i32 = c"maxPlayers";
+        field max_players_photon: i32 = c"maxPlayersPhoton";
+        static instance: GameManager = c"instance";
+        method set_max_players = (c"SetMaxPlayers", Params(1));
+    }
+}
+
+mono_class! {
     /// `GameDirector/gameState`.
     pub(crate) struct GameState in game_state = (ASM, c"", c"GameDirector/gameState") {
         literal main = c"Main";
@@ -723,6 +733,7 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         TruckSafetySpawnPoint::resolve(),
         MenuPageSaves::resolve(),
         RecordingDirector::resolve(),
+        GameManager::resolve(),
         PlayerLocalCamera::resolve(),
         CameraAim::resolve(),
         PlayerDeathHead::resolve(),

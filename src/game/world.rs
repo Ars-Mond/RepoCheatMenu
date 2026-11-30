@@ -12,12 +12,12 @@ use super::classes::{
     CosmeticAsset, CosmeticBoxDebug, CosmeticStatus, CosmeticTokenUi, CosmeticTypeAsset,
     CosmeticWorldObject, CosmeticWorldObjectSetup, DebugCommandHandler, Enemy, EnemyDirector,
     EnemyParent, EnemyRigidbody, EnemySetup, EnemySlowMouth, EnemyState, ExtractionPoint,
-    ExtractionState, GameDirector, GameState, Item, ItemGun, ItemHealthPack, ItemToggle,
-    ItemUpgrade, Level, LevelGenerator, LevelValuables, Map, MapModule, MenuManager, MenuState,
-    MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth, PlayerHealthGrab,
-    PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager, RecordingDirector, RoundDirector,
-    RunManager, SemiFunc, SpectateCamera, StatsManager, TruckSafetySpawnPoint, ValuableDirector,
-    ValuableObject, read, read_static, write,
+    ExtractionState, GameDirector, GameManager, GameState, Item, ItemGun, ItemHealthPack,
+    ItemToggle, ItemUpgrade, Level, LevelGenerator, LevelValuables, Map, MapModule, MenuManager,
+    MenuState, MetaManager, PhysGrabObjectImpactDetector, PlayerAvatar, PlayerHealth,
+    PlayerHealthGrab, PlayerTumble, PlayerVoiceChat, PrefabRef, PunManager, RecordingDirector,
+    RoundDirector, RunManager, SemiFunc, SpectateCamera, StatsManager, TruckSafetySpawnPoint,
+    ValuableDirector, ValuableObject, read, read_static, write,
 };
 use super::pack;
 use super::state::{
@@ -619,6 +619,11 @@ pub(crate) fn on_post_late_update() {
     }
     if let Err(error) = apply_no_aggro(&cheat) {
         report("no aggro", error);
+    }
+    if host {
+        if let Err(error) = apply_max_players(&cheat) {
+            report("max players", error);
+        }
     }
     if let Err(error) = apply_camera(&cheat) {
         report("camera", error);
@@ -1618,6 +1623,14 @@ fn build_view() -> GameView {
         view.pack = pack::view();
         view.gun_range = super::aimbot::last_gun_range();
         view.cinematic = in_game().then(|| !read_static(RecordingDirector::instance()).0.is_null());
+        view.max_players = read_static(GameManager::instance())
+            .non_null()
+            .map(|manager| {
+                (
+                    read(manager.max_players()),
+                    read(manager.max_players_photon()),
+                )
+            });
         if let Some(stats) = read_static(StatsManager::instance()).non_null() {
             view.currency = call_thunk!(
                 StatsManager::get_run_stat_currency(),
@@ -1654,6 +1667,40 @@ fn set_cinematic(active: bool) -> CallResult<()> {
         )
     }
     .map(drop)
+}
+
+/// Keeps the lobby size at the "max players" setting; runs every frame for the host or in single-player, which includes the main menu.
+///
+/// `GameManager.SetMaxPlayers` stores the size for the next lobby and, in a lobby the player hosts, resizes the Photon room and the Steam lobby. It is called only when the size differs, aimed at the size the game can reach (its Photon limit, which it lowers itself when the server refuses a room), so it never repeats every frame.
+fn apply_max_players(cheat: &CheatSettings) -> CallResult<()> {
+    if !cheat.lobby.limit_players {
+        return Ok(());
+    }
+    // SAFETY: the static field address was resolved at startup.
+    let Some(manager) = (unsafe { read_static(GameManager::instance()) }).non_null() else {
+        return Ok(());
+    };
+    // SAFETY: `manager` is live.
+    let (current, limit) = unsafe {
+        (
+            read(manager.max_players()),
+            read(manager.max_players_photon()),
+        )
+    };
+    let target = cheat.lobby.max_players.min(limit.max(1));
+    if current == target {
+        return Ok(());
+    }
+    crate::log_info!("max players: {current} -> {target}");
+    // SAFETY: main thread; `SetMaxPlayers` is `void (GameManager, int)`.
+    unsafe {
+        call_thunk!(
+            GameManager::set_max_players(),
+            "GameManager.SetMaxPlayers",
+            fn(GameManager, i32) -> (),
+            (manager, target)
+        )
+    }
 }
 
 static NO_AGGRO_ADDED: AtomicBool = AtomicBool::new(false);

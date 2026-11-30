@@ -417,6 +417,19 @@ settings_table! {
     }
 }
 
+/// Valid range of the lobby size the mod can set; the game caps it further at its Photon limit.
+pub(crate) const MAX_PLAYERS_RANGE: std::ops::RangeInclusive<i32> = 2..=20;
+
+settings_table! {
+    /// `[lobby]` table of a profile.
+    LobbySettings {
+        /// Keeps the lobby size at [`LobbySettings::max_players`]: the lobby the host is in, and the next one they create.
+        limit_players: bool = false,
+        /// Lobby size, see [`MAX_PLAYERS_RANGE`]; the game's default is 6.
+        max_players: i32 = 6,
+    }
+}
+
 settings_table! {
     /// `[cosmetics]` table of a profile.
     CosmeticSettings {
@@ -448,6 +461,7 @@ pub(crate) struct CheatSettings {
     pub(crate) items: ItemSettings,
     pub(crate) truck: TruckSettings,
     pub(crate) saves: SaveSettings,
+    pub(crate) lobby: LobbySettings,
     pub(crate) aimbot: AimbotSettings,
     pub(crate) cosmetics: CosmeticSettings,
 }
@@ -468,6 +482,7 @@ impl CheatSettings {
         items: ItemSettings::DEFAULT,
         truck: TruckSettings::DEFAULT,
         saves: SaveSettings::DEFAULT,
+        lobby: LobbySettings::DEFAULT,
         aimbot: AimbotSettings::DEFAULT,
         cosmetics: CosmeticSettings::DEFAULT,
     };
@@ -500,6 +515,10 @@ impl CheatSettings {
             .aimbot
             .max_distance
             .clamp(*AIM_DISTANCE_RANGE.start(), *AIM_DISTANCE_RANGE.end());
+        self.lobby.max_players = self
+            .lobby
+            .max_players
+            .clamp(*MAX_PLAYERS_RANGE.start(), *MAX_PLAYERS_RANGE.end());
         self
     }
 
