@@ -219,6 +219,10 @@ mono_class! {
         field camera_relative_grabbed_up: Vector3 = c"cameraRelativeGrabbedUp";
         field mouse_turning_velocity: Vector3 = c"mouseTurningVelocity";
         field is_rotating_timer: f32 = c"isRotatingTimer";
+        field grabbed_object_transform: Transform = c"grabbedObjectTransform";
+        field turn_grid_rotation: Quaternion = c"turnGridRotation";
+        field object_turning_object: PhysGrabObject = c"objectTurningObject";
+        field phys_rotating_timer: f32 = c"physRotatingTimer";
         static instance: PhysGrabber = c"instance";
         method phys_grab_logic = (c"PhysGrabLogic", Params(0));
         method gamepad_melee_rotation_get = (c"GamepadMeleeRotationGet", Params(0));

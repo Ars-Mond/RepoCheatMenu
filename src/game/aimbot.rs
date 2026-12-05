@@ -7,17 +7,18 @@
 //! - in [`AimMode::Weapon`] the camera stays and only the weapon turns: right after `ItemGun.FixedUpdate` computes how the weapon should be held, [`after_gun_fixed_update`] replaces that orientation with one that points the muzzle at the target, and the game physics turns the weapon there. The game computes the hold orientation only on the host, so this mode is host only.
 //!
 //! - in [`AimMode::Rotate`] the weapon is turned with the game's "rotate object" control (held right mouse button by default), which every player has: the local grabber reports itself as rotating and sets `mouseTurningVelocity` toward the target. Both values are sent to the host with the grabber state, and the host turns the object from them for any player, so this mode works on clients. The game freezes the camera while an object is rotated.
+//!   Every physics step the game moves the orientation it holds the rotated object at (`turnGridRotation`) by the turn speed, and the weapon follows that orientation late, because the game holds a rotated weapon with a sixth of its usual torque. The turn speed is therefore set from the turn left between that orientation and the target, a share of it per frame; measured from the weapon itself, the turn would keep going past the target and the weapon would swing around it.
 //!
 //! Weapons are physical: a shot pushes the weapon back with `gunRecoilForce` on the host and shakes the camera of everyone nearby. [`apply_no_recoil`] zeroes both for the weapon held by the local player and restores them once it is released.
 
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::binding::call_thunk;
 use super::classes::{
-    CameraAim, EnemyDirector, EnemyParent, EnemyState, ItemGun, PhysGrabber, PlayerAvatar,
-    PlayerLocalCamera, SemiFunc, read, read_static, write,
+    CameraAim, EnemyDirector, EnemyParent, EnemyState, ItemGun, PhysGrabObject, PhysGrabber,
+    PlayerAvatar, PlayerLocalCamera, SemiFunc, read, read_static, write,
 };
 use super::state::ObjectId;
 use super::unity::{
@@ -45,16 +46,22 @@ struct Lock {
 }
 
 static LOCK: Mutex<Option<Lock>> = Mutex::new(None);
-/// Time of the previous camera turn, for frame-rate independent smoothing.
+/// Time of the previous turn of the camera or the weapon, for frame-rate independent turning.
 static LAST_TURN: Mutex<Option<Instant>> = Mutex::new(None);
 /// Original `(gunRecoilForce, cameraShakeMultiplier, cameraImpactMultiplier)` of weapons whose recoil is removed.
 static RECOIL: Mutex<Vec<(ObjectId, [f32; 3])>> = Mutex::new(Vec::new());
 /// `gunRange` of the weapon the local player held last, as `f32` bits; `0` until one is held.
 static LAST_GUN_RANGE: AtomicU32 = AtomicU32::new(0);
-/// Gain from the angle between the muzzle and the target, in degrees, to the rotation speed of the "rotate object" control.
-const ROTATE_GAIN: f32 = 1.5;
+/// The game turns a rotated object by `mouseTurningVelocity` times this many degrees per second, divided by the object's mass when it is above 1 (`PhysGrabber.ObjectTurning`).
+const ROTATE_DEGREES_PER_SECOND: f32 = 20.0;
+/// Rate at which the rotation mode closes the remaining turn, per second. The host samples the turn speed of a client 25 times a second and keeps each sample until the next one, so a much faster turn would overshoot there.
+const ROTATE_RATE: f32 = 10.0;
+/// Largest share of the remaining turn requested for one frame, so a frame up to twice as long as the previous one does not overshoot.
+const ROTATE_MAX_STEP: f32 = 0.5;
 /// The game clamps the rotation speed of the "rotate object" control to this.
 const ROTATE_MAX_SPEED: f32 = 70.0;
+/// Whether the aimbot turned the held weapon with the "rotate object" control in the previous frame.
+static ROTATING: AtomicBool = AtomicBool::new(false);
 /// Bit of the "Enemy" layer, or `-1` until it is read.
 static ENEMY_LAYER_BIT: AtomicI32 = AtomicI32::new(-1);
 
@@ -67,6 +74,7 @@ pub(crate) fn reset() {
     *lock(&LOCK) = None;
     *lock(&LAST_TURN) = None;
     lock(&RECOIL).clear();
+    ROTATING.store(false, Ordering::Relaxed);
 }
 
 /// `gunRange` of the weapon the local player held last, for the menu.
@@ -90,26 +98,37 @@ struct Candidate {
 ///
 /// Returns an error if a managed call fails.
 pub(crate) fn tick(cheat: &CheatSettings) -> CallResult<()> {
+    let aimed = aim_frame(cheat);
+    let rotated = matches!(aimed, Ok(true));
+    // The game keeps turning a rotated object with the last turn speed until its rotation timer runs out, so the speed is cleared once the aimbot stops turning the weapon.
+    if ROTATING.swap(rotated, Ordering::Relaxed) && !rotated {
+        stop_rotation();
+    }
+    aimed.map(|_| ())
+}
+
+/// One frame of [`tick`]; returns whether the weapon was turned with the "rotate object" control.
+fn aim_frame(cheat: &CheatSettings) -> CallResult<bool> {
     *lock(&LOCK) = None;
     let aim = cheat.aimbot;
     let key = settings::app().aimbot_key;
     let key_released = key != 0 && !crate::input::is_hotkey_down(key);
     if !aim.enabled || key_released || MENU_VISIBLE.load(Ordering::Acquire) {
         *lock(&LAST_TURN) = None;
-        return Ok(());
+        return Ok(false);
     }
     let Some(gun) = held_gun()? else {
         *lock(&LAST_TURN) = None;
-        return Ok(());
+        return Ok(false);
     };
     // SAFETY: the static field address was resolved at startup.
     let Some(camera) = (unsafe { read_static(CameraAim::instance()) }).non_null() else {
-        return Ok(());
+        return Ok(false);
     };
     // The game locks the camera on something itself, e.g. while an enemy holds the player.
     // SAFETY: `camera` is live.
     if unsafe { read(camera.aim_target_timer()) } > 0.0 {
-        return Ok(());
+        return Ok(false);
     }
     let camera_transform = Component::transform_of(camera.0)?;
     let eye = camera_transform.position()?;
@@ -140,20 +159,37 @@ pub(crate) fn tick(cheat: &CheatSettings) -> CallResult<()> {
     }
     let Some(point) = target else {
         *lock(&LAST_TURN) = None;
-        return Ok(());
+        return Ok(false);
     };
     match aim.mode {
-        AimMode::Camera => turn_camera(camera, eye, point, aim.smooth),
-        AimMode::Rotate => rotate_weapon(gun, point),
+        AimMode::Camera => turn_camera(camera, eye, point, aim.smooth).map(|()| false),
+        AimMode::Rotate => rotate_weapon(gun, point).map(|()| true),
         AimMode::Weapon => {
             *lock(&LOCK) = Some(Lock {
                 gun: gun.0 as ObjectId,
                 point,
                 at: Instant::now(),
             });
-            Ok(())
+            Ok(false)
         }
     }
+}
+
+/// Clears the turn speed of the local grabber.
+fn stop_rotation() {
+    // SAFETY: the static field address was resolved at startup.
+    if let Some(grabber) = (unsafe { read_static(PhysGrabber::instance()) }).non_null() {
+        // SAFETY: `grabber` is live.
+        unsafe { write(grabber.mouse_turning_velocity(), Vector3::ZERO) };
+    }
+}
+
+/// Seconds since the previous turn of the camera or the weapon, at most 0.1, or [`DEFAULT_FRAME`] for the first turn after a pause.
+fn frame_time() -> f32 {
+    let now = Instant::now();
+    lock(&LAST_TURN).replace(now).map_or(DEFAULT_FRAME, |last| {
+        now.duration_since(last).as_secs_f32().min(0.1)
+    })
 }
 
 /// The ranged weapon held by the local player, if any.
@@ -327,11 +363,7 @@ fn turn_camera(camera: CameraAim, eye: Vector3, point: Vector3, smooth: i32) -> 
     // SAFETY: `camera` is live.
     let (current_pitch, current_yaw) =
         unsafe { (read(camera.aim_vertical()), read(camera.aim_horizontal())) };
-    let now = Instant::now();
-    let dt = lock(&LAST_TURN).replace(now).map_or(DEFAULT_FRAME, |last| {
-        now.duration_since(last).as_secs_f32().min(0.1)
-    });
-    let factor = smooth_factor(smooth, dt);
+    let factor = smooth_factor(smooth, frame_time());
     let yaw = current_yaw + wrap_degrees(yaw - current_yaw) * factor;
     let pitch = current_pitch + (pitch - current_pitch) * factor;
     let rotation = unity::boxed_quaternion(euler_quaternion(pitch, yaw));
@@ -346,7 +378,7 @@ fn turn_camera(camera: CameraAim, eye: Vector3, point: Vector3, smooth: i32) -> 
     }
 }
 
-/// Steers the held weapon toward `point` with the game's "rotate object" control: the grabber is marked as rotating for this frame and its rotation speed is set from the angle the muzzle still has to turn, measured in the view frame.
+/// Steers the held weapon toward `point` with the game's "rotate object" control: the grabber is marked as rotating for this frame, and its turn speed is set so that the orientation the game holds the weapon at closes a share of the remaining turn by the next frame.
 fn rotate_weapon(gun: ItemGun, point: Vector3) -> CallResult<()> {
     // SAFETY: the static field address was resolved at startup.
     let grabber = PhysGrabber(require(
@@ -354,13 +386,36 @@ fn rotate_weapon(gun: ItemGun, point: Vector3) -> CallResult<()> {
         "PhysGrabber",
     )?);
     // SAFETY: `gun` and `grabber` are live; their fields hold null or live objects.
-    let (muzzle, avatar) = unsafe { (read(gun.gun_muzzle()), read(grabber.player_avatar())) };
+    let (muzzle, avatar, object, held, turning, turn_timer, turn_rotation) = unsafe {
+        (
+            read(gun.gun_muzzle()),
+            read(grabber.player_avatar()),
+            read(grabber.grabbed_object_transform()),
+            read(grabber.grabbed_phys_grab_object()),
+            read(grabber.object_turning_object()),
+            read(grabber.phys_rotating_timer()),
+            read(grabber.turn_grid_rotation()),
+        )
+    };
     let muzzle = Transform(require(muzzle.0, "ItemGun.gunMuzzle")?);
+    let object = Transform(require(object.0, "PhysGrabber.grabbedObjectTransform")?);
+    let held = PhysGrabObject(require(held.0, "PhysGrabber.grabbedPhysGrabObject")?);
     let view = view_transform(PlayerAvatar(require(avatar.0, "PlayerAvatar")?))?;
-    let view_rotation = conjugate(view.rotation()?);
-    let (now_pitch, now_yaw) = look_angles(rotate(view_rotation, muzzle.forward()?));
-    let (goal_pitch, goal_yaw) = look_angles(rotate(view_rotation, point - muzzle.position()?));
-    let velocity = rotate_velocity(wrap_degrees(goal_yaw - now_yaw), goal_pitch - now_pitch);
+
+    let actual = object.rotation()?;
+    // While the game turns this object, it carries on from `turnGridRotation`; otherwise it starts again from the object's own orientation.
+    let held_at = if turning == held && turn_timer > 0.0 {
+        turn_rotation
+    } else {
+        actual
+    };
+    let forward = rotate(multiply(held_at, conjugate(actual)), muzzle.forward()?);
+    let turn = rotation_vector(forward, point - muzzle.position()?);
+
+    // SAFETY: `held` is live; the field holds its rigidbody.
+    let mass = Rigidbody::mass(require(unsafe { read(held.rb()) }, "Rigidbody")?)?;
+    let rate = turn_rate(turn, mass, frame_time());
+    let velocity = turn_velocity(rotate(conjugate(view.rotation()?), rate));
     // SAFETY: `grabber` is live; the game reads both fields in its next frame, and `isRotatingTimer` is what holding the rotate key sets.
     unsafe {
         write(grabber.is_rotating_timer(), 0.1);
@@ -369,19 +424,34 @@ fn rotate_weapon(gun: ItemGun, point: Vector3) -> CallResult<()> {
     Ok(())
 }
 
-/// The rotation speed of the "rotate object" control that turns the object by `yaw` degrees right and `pitch` degrees down in the view frame.
+/// The turn speed, as a rotation vector, at which the game turns an object of `mass` through the share of `turn` (a rotation vector in degrees) that the rotation mode closes in a frame of `dt` seconds.
+fn turn_rate(turn: Vector3, mass: f32, dt: f32) -> Vector3 {
+    let dt = dt.max(1e-3);
+    let share = (1.0 - (-ROTATE_RATE * dt).exp()).min(ROTATE_MAX_STEP);
+    turn * (share * mass.max(1.0) / (ROTATE_DEGREES_PER_SECOND * dt))
+}
+
+/// The rotation that turns direction `from` onto direction `to` the short way, as its axis scaled by its angle in degrees; zero when either is zero or they are parallel.
+fn rotation_vector(from: Vector3, to: Vector3) -> Vector3 {
+    let axis = from.cross(to);
+    let sin = axis.length();
+    if sin < 1e-9 {
+        return Vector3::ZERO;
+    }
+    axis * (sin.atan2(from.dot(to)).to_degrees() / sin)
+}
+
+/// The turn speed of the "rotate object" control for a turn given as a rotation vector in degrees in the view frame, limited to what the game allows.
 ///
-/// The game turns by `-x` degrees around the view up axis and by `y` around the view right axis, so `x` is the negated yaw.
-fn rotate_velocity(yaw: f32, pitch: f32) -> Vector3 {
-    let x = (-yaw * ROTATE_GAIN).clamp(-ROTATE_MAX_SPEED, ROTATE_MAX_SPEED);
-    let y = (pitch * ROTATE_GAIN).clamp(-ROTATE_MAX_SPEED, ROTATE_MAX_SPEED);
-    let length = (x * x + y * y).sqrt();
-    let scale = if length > ROTATE_MAX_SPEED {
-        ROTATE_MAX_SPEED / length
+/// The game turns by `y` degrees around the view right axis, by `-x` around the view up axis and by `z` around the view forward axis.
+fn turn_velocity(turn: Vector3) -> Vector3 {
+    let velocity = Vector3::new(-turn.y, turn.x, turn.z);
+    let speed = velocity.length();
+    if speed > ROTATE_MAX_SPEED {
+        velocity * (ROTATE_MAX_SPEED / speed)
     } else {
-        1.0
-    };
-    Vector3::new(x * scale, y * scale, 0.0)
+        velocity
+    }
 }
 
 /// The transform the game aims and rotates grabbed objects from: the camera, or what overrides it.
@@ -717,14 +787,149 @@ mod tests {
         assert!(close(rotate(conjugate(q), rotate(q, v)), v));
     }
 
+    const IDENTITY: Quaternion = Quaternion {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        w: 1.0,
+    };
+    const RIGHT: Vector3 = Vector3::new(1.0, 0.0, 0.0);
+    const UP: Vector3 = Vector3::new(0.0, 1.0, 0.0);
+    const FORWARD: Vector3 = Vector3::new(0.0, 0.0, 1.0);
+
+    /// `Quaternion.AngleAxis(degrees, axis)` for a unit `axis`.
+    fn angle_axis(degrees: f32, axis: Vector3) -> Quaternion {
+        let (sin, cos) = (degrees.to_radians() / 2.0).sin_cos();
+        Quaternion {
+            x: axis.x * sin,
+            y: axis.y * sin,
+            z: axis.z * sin,
+            w: cos,
+        }
+    }
+
+    /// `Quaternion.SlerpUnclamped(from, to, t)` along the short way.
+    fn slerp(from: Quaternion, to: Quaternion, t: f32) -> Quaternion {
+        let mut relative = multiply(conjugate(from), to);
+        if relative.w < 0.0 {
+            relative = Quaternion {
+                x: -relative.x,
+                y: -relative.y,
+                z: -relative.z,
+                w: -relative.w,
+            };
+        }
+        let half = relative.w.clamp(-1.0, 1.0).acos();
+        let sin = half.sin();
+        if sin.abs() < 1e-6 {
+            return from;
+        }
+        let axis = Vector3::new(relative.x / sin, relative.y / sin, relative.z / sin);
+        multiply(from, angle_axis((2.0 * half).to_degrees() * t, axis))
+    }
+
+    /// `Quaternion.Angle(a, b)` in degrees.
+    fn quaternion_angle(a: Quaternion, b: Quaternion) -> f32 {
+        let dot = (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w)
+            .abs()
+            .min(1.0);
+        (2.0 * dot.acos()).to_degrees()
+    }
+
+    /// The turn of one physics step of `PhysGrabber.ObjectTurning` for a camera that looks along the world axes: the turn built from the turn speed, scaled by `SlerpUnclamped` from identity, less for objects heavier than 1.
+    fn step_turn(velocity: Vector3, fixed_dt: f32, mass: f32) -> Quaternion {
+        let turn = multiply(
+            multiply(angle_axis(-velocity.x, UP), angle_axis(velocity.y, RIGHT)),
+            angle_axis(velocity.z, FORWARD),
+        );
+        slerp(
+            IDENTITY,
+            turn,
+            fixed_dt * ROTATE_DEGREES_PER_SECOND / mass.max(1.0),
+        )
+    }
+
+    /// Runs the rotation mode for two seconds against a model of the game and returns the angle left between the weapon and `target` after each frame.
+    ///
+    /// The model follows `PhysGrabber.ObjectTurning`: every physics step turns the orientation the weapon is held at, keeps it within 45° of the weapon and pulls it a little back toward the weapon. The weapon follows where it is held with a delay, as a weapon held with little torque does.
+    fn simulate(target: Vector3, dt: f32, mass: f32) -> Vec<f32> {
+        const FIXED_DT: f32 = 0.02;
+        const LAG: f32 = 0.15;
+        let pull = 1.0 - (71.0f32 / 72.0).powf(FIXED_DT * 144.0);
+        let follow = 1.0 - (-FIXED_DT / LAG).exp();
+        let (mut held_at, mut weapon) = (IDENTITY, IDENTITY);
+        let (mut pending, mut time) = (0.0, 0.0);
+        let mut errors = Vec::new();
+        while time < 2.0 {
+            let turn = rotation_vector(rotate(held_at, FORWARD), target);
+            let velocity = turn_velocity(turn_rate(turn, mass, dt));
+            pending += dt;
+            while pending >= FIXED_DT {
+                let mut goal = multiply(step_turn(velocity, FIXED_DT, mass), held_at);
+                let ahead = quaternion_angle(weapon, goal);
+                if ahead > 45.0 {
+                    goal = slerp(weapon, goal, 45.0 / ahead);
+                }
+                held_at = slerp(goal, weapon, pull);
+                weapon = slerp(weapon, goal, follow);
+                pending -= FIXED_DT;
+            }
+            errors.push(angle_between(rotate(weapon, FORWARD), target));
+            time += dt;
+        }
+        errors
+    }
+
     #[test]
-    fn rotate_velocity_turns_toward_the_target() {
-        let right = rotate_velocity(10.0, 0.0);
-        assert!(right.x < 0.0 && right.y == 0.0, "yaw right is a negative x");
-        let down = rotate_velocity(0.0, 5.0);
-        assert!(down.y > 0.0 && down.x == 0.0);
-        let far = rotate_velocity(170.0, -170.0);
-        assert!((far.distance(Vector3::ZERO) - ROTATE_MAX_SPEED).abs() < 1e-3);
+    fn rotation_vector_turns_one_direction_onto_another() {
+        let from = Vector3::new(0.3, 0.1, 1.0);
+        let to = Vector3::new(-0.5, 0.4, 0.8);
+        let turn = rotation_vector(from, to);
+        let angle = turn.length();
+        let turned = rotate(angle_axis(angle, turn * (1.0 / angle)), from);
+        assert!(angle_between(turned, to) < 1e-3);
+        assert_eq!(rotation_vector(from, from * 2.0), Vector3::ZERO);
+    }
+
+    #[test]
+    fn turn_velocity_follows_the_game_axes() {
+        let right = turn_velocity(rotation_vector(FORWARD, Vector3::new(0.2, 0.0, 1.0)));
+        assert!(
+            right.x < 0.0 && right.y.abs() < 1e-6,
+            "turning right is a negative x"
+        );
+        let down = turn_velocity(rotation_vector(FORWARD, Vector3::new(0.0, -0.2, 1.0)));
+        assert!(
+            down.y > 0.0 && down.x.abs() < 1e-6,
+            "turning down is a positive y"
+        );
+        let far = turn_velocity(Vector3::new(500.0, -300.0, 0.0));
+        assert!((far.length() - ROTATE_MAX_SPEED).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_lagging_weapon_settles_on_the_target() {
+        // Far enough to the side that the 45° limit takes part.
+        let target = Vector3::new(3.0, -1.0, 1.5);
+        // Frame rates below, near and above the physics rate, and a heavier weapon.
+        for (dt, mass) in [
+            (1.0 / 30.0, 1.0),
+            (1.0 / 60.0, 1.0),
+            (1.0 / 144.0, 1.0),
+            (1.0 / 60.0, 3.0),
+        ] {
+            let errors = simulate(target, dt, mass);
+            let mut best = f32::MAX;
+            for &error in &errors {
+                assert!(
+                    error <= best + 1.0,
+                    "{dt} s, mass {mass}: the weapon swung back to {error}° after {best}°"
+                );
+                best = best.min(error);
+            }
+            let left = errors.last().copied().unwrap_or(f32::MAX);
+            assert!(left < 1.0, "{dt} s, mass {mass}: {left}° left");
+        }
     }
 
     #[test]

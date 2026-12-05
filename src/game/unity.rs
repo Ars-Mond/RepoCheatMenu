@@ -74,8 +74,25 @@ impl Vector3 {
 
     /// Euclidean distance to `other`.
     pub(crate) fn distance(self, other: Self) -> f32 {
-        let d = self - other;
-        (d.x * d.x + d.y * d.y + d.z * d.z).sqrt()
+        (self - other).length()
+    }
+
+    /// Euclidean length.
+    pub(crate) fn length(self) -> f32 {
+        self.dot(self).sqrt()
+    }
+
+    pub(crate) fn dot(self, other: Self) -> f32 {
+        self.x * other.x + self.y * other.y + self.z * other.z
+    }
+
+    /// Cross product with the usual component formula, as `Vector3.Cross`.
+    pub(crate) fn cross(self, other: Self) -> Self {
+        Self::new(
+            self.y * other.z - self.z * other.y,
+            self.z * other.x - self.x * other.z,
+            self.x * other.y - self.y * other.x,
+        )
     }
 }
 
@@ -411,6 +428,7 @@ mono_class! {
         method set_linear_velocity = (c"set_linearVelocity", Params(1));
         method set_angular_velocity = (c"set_angularVelocity", Params(1));
         method get_position = (c"get_position", Params(0));
+        method get_mass = (c"get_mass", Params(0));
     }
 }
 
@@ -1199,6 +1217,11 @@ impl Rigidbody {
     /// `Rigidbody.position`.
     pub(crate) fn position(body: ObjPtr) -> CallResult<Vector3> {
         get_value(body, Self::get_position(), "Rigidbody.position")
+    }
+
+    /// `Rigidbody.mass`.
+    pub(crate) fn mass(body: ObjPtr) -> CallResult<f32> {
+        get_plain(body, Self::get_mass(), "Rigidbody.mass")
     }
 
     /// Clears the linear and angular velocity.
