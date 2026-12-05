@@ -24,7 +24,7 @@
 | `packing.rs` | независимый от игры укладчик по карте высот (2.5D), который использует `game/pack.rs` | нет |
 | `hook.rs` | обёртка над MinHook | `safetyhook` |
 | `input.rs` | хуки курсора и клавиатуры, открытие меню на оконном потоке | `win_hooks.cpp` |
-| `ui/` | меню ImGui, отрисовка ESP и локализация (EN/RU) | `visuals.cpp`, `widgets.cpp`, `haxsdk/gui` |
+| `ui/` | меню ImGui, отрисовка ESP и локализация на 10 языков (`ui/lang/`, по файлу на язык) | `visuals.cpp`, `widgets.cpp`, `haxsdk/gui` |
 | `settings.rs`, `config.rs` | общие настройки, TOML и профили | `cheat.h` (`Context`), `config.cpp` |
 
 Рендер и DX11-хук `Present` даёт крейт [`hudhook`](https://github.com/veeenu/hudhook). Он же поставляет MinHook, через который ставятся остальные хуки. Собственный GUI-движок `haxsdk/gui` не переносился.
@@ -56,4 +56,4 @@
 1. Описать класс через `mono_class!` в `game/classes.rs` (или в `game/unity.rs` для типов движка) и добавить его в `resolve_all`.
 2. Поставить хук в `game/hooks.rs` или добавить `Command` в `game/state.rs` и выполнить её в `game/world.rs`.
 3. Добавить поле настроек в `settings.rs`: оно автоматически попадёт в профили TOML.
-4. Добавить ключ в `ui/lang/mod.rs`, его текст в каждый файл языка (`ui/lang/en.rs`, `ui/lang/ru.rs`) и виджет в `ui/tabs.rs`.
+4. Добавить ключ в `ui/lang/mod.rs`, его текст в каждый файл языка в `ui/lang/` (`en.rs`, `ru.rs` и остальные) и виджет в `ui/tabs.rs`.

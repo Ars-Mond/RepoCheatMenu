@@ -24,7 +24,7 @@
 | `packing.rs` | game-independent 2.5D heightmap packer used by `game/pack.rs` | none |
 | `hook.rs` | MinHook wrapper | `safetyhook` |
 | `input.rs` | cursor and keyboard hooks, menu toggling on the window thread | `win_hooks.cpp` |
-| `ui/` | ImGui menu, ESP drawing and localization (EN/RU) | `visuals.cpp`, `widgets.cpp`, `haxsdk/gui` |
+| `ui/` | ImGui menu, ESP drawing and localization into 10 languages (`ui/lang/`, one file per language) | `visuals.cpp`, `widgets.cpp`, `haxsdk/gui` |
 | `settings.rs`, `config.rs` | shared settings, TOML and profiles | `cheat.h` (`Context`), `config.cpp` |
 
 Rendering and the DX11 `Present` hook come from the [`hudhook`](https://github.com/veeenu/hudhook) crate, which also ships the MinHook used for all other hooks. The custom `haxsdk/gui` engine was not ported.
@@ -56,4 +56,4 @@ Objects are passed to the UI as opaque ids (pointer values). The main thread che
 1. Describe the class with `mono_class!` in `game/classes.rs` (or `game/unity.rs` for engine types) and add it to `resolve_all`.
 2. Install a hook in `game/hooks.rs`, or add a `Command` in `game/state.rs` and execute it in `game/world.rs`.
 3. Add a settings field in `settings.rs`; it is saved to TOML profiles automatically.
-4. Add the key to `ui/lang/mod.rs`, its text to every language file (`ui/lang/en.rs`, `ui/lang/ru.rs`) and a widget to `ui/tabs.rs`.
+4. Add the key to `ui/lang/mod.rs`, its text to every language file in `ui/lang/` (`en.rs`, `ru.rs` and the others) and a widget to `ui/tabs.rs`.
