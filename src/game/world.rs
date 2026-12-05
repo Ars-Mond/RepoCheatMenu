@@ -618,6 +618,7 @@ pub(crate) fn on_post_late_update() {
         super::discount::reset();
         super::aimbot::reset();
         super::radar::reset();
+        super::enemy_health::reset();
     }
     state::publish_view(build_view());
 
@@ -2459,10 +2460,9 @@ fn enemy_marker(
     };
     // SAFETY: `enemy` is live.
     let health = unsafe { read(enemy.health()) };
-    // SAFETY: checked for null before reading.
-    let (current, max) = health.non_null().map_or((0, 0), |h| unsafe {
-        (read(h.health_current()), read(h.health()))
-    });
+    let (current, max) = health
+        .non_null()
+        .map_or((0, 0), super::enemy_health::current);
     Ok(Some((
         distance,
         EspMarker::Enemy {

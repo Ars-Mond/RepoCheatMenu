@@ -212,10 +212,7 @@ fn candidates(
         if state == EnemyState::despawn() {
             continue;
         }
-        // SAFETY: checked for null before reading.
-        let health = health
-            .non_null()
-            .map(|h| unsafe { read(h.health_current()) });
+        let health = health.non_null().map(|h| super::enemy_health::current(h).0);
         if health.is_some_and(|h| h <= 0) {
             continue;
         }

@@ -18,6 +18,7 @@
 | `game/state.rs` | data exchanged with the UI: game snapshot, ESP frame, command queue | `Context` fields and triple buffers in `cheat.h` |
 | `game/pack.rs` | packing valuables onto the extraction platform: measuring colliders, the zone, staged teleports, re-packing what rolled off | none |
 | `game/aimbot.rs` | aimbot for ranged weapons (camera or weapon turning, target choice, wall check) and no recoil | none |
+| `game/enemy_health.rs` | enemy health on clients, where the game changes it only on the host: the damage of hurt messages summed per enemy | none |
 | `packing.rs` | game-independent 2.5D heightmap packer used by `game/pack.rs` | none |
 | `hook.rs` | MinHook wrapper | `safetyhook` |
 | `input.rs` | cursor and keyboard hooks, menu toggling on the window thread | `win_hooks.cpp` |

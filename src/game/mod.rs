@@ -4,6 +4,7 @@ pub(crate) mod aimbot;
 pub(crate) mod binding;
 pub(crate) mod classes;
 pub(crate) mod discount;
+pub(crate) mod enemy_health;
 pub(crate) mod hooks;
 pub(crate) mod pack;
 pub(crate) mod player_loop;

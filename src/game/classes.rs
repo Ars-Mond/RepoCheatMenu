@@ -350,6 +350,11 @@ mono_class! {
     pub(crate) struct EnemyHealth in enemy_health = (ASM, c"", c"EnemyHealth") {
         field health_current: i32 = c"healthCurrent";
         field health: i32 = c"health";
+        field damage_resistance: f32 = c"damageResistance";
+        field dead: MonoBool = c"dead";
+        field dead_impulse: MonoBool = c"deadImpulse";
+        method hurt_rpc = (c"HurtRPC", Params(3));
+        method on_spawn = (c"OnSpawn", Params(0));
     }
 }
 

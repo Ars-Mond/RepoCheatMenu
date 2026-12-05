@@ -8,10 +8,11 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::classes::{
-    EnemyRigidbody, ExtractionPoint, ExtractionState, FlashlightController, ItemBattery, ItemGun,
-    ItemHealthPack, ItemUpgrade, MenuPageSaves, PhysGrabObject, PhysGrabObjectImpactDetector,
-    PhysGrabber, PlayerAvatar, PlayerAvatarVisuals, PlayerController, PlayerHealth, PlayerTumble,
-    RunManager, SpectateCamera, ValuableDirector, read, read_static, write,
+    EnemyHealth, EnemyRigidbody, ExtractionPoint, ExtractionState, FlashlightController,
+    ItemBattery, ItemGun, ItemHealthPack, ItemUpgrade, MenuPageSaves, PhysGrabObject,
+    PhysGrabObjectImpactDetector, PhysGrabber, PlayerAvatar, PlayerAvatarVisuals, PlayerController,
+    PlayerHealth, PlayerTumble, RunManager, SpectateCamera, ValuableDirector, read, read_static,
+    write,
 };
 use super::player_loop::LoopFunctions;
 use super::unity::{Camera, CommandBuffer, Light, Physics, PostProcessLayer};
@@ -44,6 +45,9 @@ type SetRunLevelFn = unsafe extern "C" fn(RunManager);
 type OverChargeFn = unsafe extern "C" fn(PhysGrabber, f32, f32);
 type HeadEnergyFn = unsafe extern "C" fn(SpectateCamera);
 type EnemyFixedUpdateFn = unsafe extern "C" fn(EnemyRigidbody);
+/// `EnemyHealth.HurtRPC(int, Vector3, PhotonMessageInfo)`; both structs are larger than 8 bytes, so they are passed by pointer on x64.
+type EnemyHurtRpcFn = unsafe extern "C" fn(EnemyHealth, i32, *mut c_void, *mut c_void);
+type EnemyOnSpawnFn = unsafe extern "C" fn(EnemyHealth);
 type CosmeticLoopsFn = unsafe extern "C" fn(ValuableDirector) -> i32;
 type StateSetFn = unsafe extern "C" fn(ExtractionPoint, i32);
 type NewGameFn = unsafe extern "C" fn(MenuPageSaves);
@@ -73,6 +77,8 @@ static SET_RUN_LEVEL: Hook = Hook::new("RunManager.SetRunLevel");
 static OVER_CHARGE: Hook = Hook::new("PhysGrabber.PhysGrabOverCharge");
 static HEAD_ENERGY: Hook = Hook::new("SpectateCamera.HeadEnergyLogic");
 static ENEMY_FIXED_UPDATE: Hook = Hook::new("EnemyRigidbody.FixedUpdate");
+static ENEMY_HURT_RPC: Hook = Hook::new("EnemyHealth.HurtRPC");
+static ENEMY_ON_SPAWN: Hook = Hook::new("EnemyHealth.OnSpawn");
 static COSMETIC_LOOPS: Hook = Hook::new("ValuableDirector.CosmeticWorldObjectLevelLoopsClampedGet");
 static EXTRACTION_STATE_SET: Hook = Hook::new("ExtractionPoint.StateSet");
 static NEW_GAME: Hook = Hook::new("MenuPageSaves.OnNewGame");
@@ -223,6 +229,16 @@ pub(crate) fn install(loops: &LoopFunctions) -> Result<(), HookError> {
             ENEMY_FIXED_UPDATE,
             EnemyRigidbody::fixed_update().native(),
             hooked_enemy_fixed_update as EnemyFixedUpdateFn
+        );
+        hook!(
+            ENEMY_HURT_RPC,
+            EnemyHealth::hurt_rpc().native(),
+            hooked_enemy_hurt_rpc as EnemyHurtRpcFn
+        );
+        hook!(
+            ENEMY_ON_SPAWN,
+            EnemyHealth::on_spawn().native(),
+            hooked_enemy_on_spawn as EnemyOnSpawnFn
         );
         hook!(
             COSMETIC_LOOPS,
@@ -673,6 +689,24 @@ unsafe extern "C" fn hooked_enemy_fixed_update(this: EnemyRigidbody) {
     }
     // SAFETY: installed hook; `EnemyFixedUpdateFn` is the signature of the target.
     unsafe { ENEMY_FIXED_UPDATE.original::<EnemyFixedUpdateFn>()(this) }
+}
+
+/// Lets clients follow enemy health, which the game changes only on the host: see [`super::enemy_health`].
+unsafe extern "C" fn hooked_enemy_hurt_rpc(
+    this: EnemyHealth,
+    damage: i32,
+    direction: *mut c_void,
+    info: *mut c_void,
+) {
+    // SAFETY: installed hook; `EnemyHurtRpcFn` is the signature of the target, and the struct pointers are forwarded untouched.
+    unsafe { ENEMY_HURT_RPC.original::<EnemyHurtRpcFn>()(this, damage, direction, info) };
+    super::enemy_health::on_hurt(this, damage);
+}
+
+unsafe extern "C" fn hooked_enemy_on_spawn(this: EnemyHealth) {
+    // SAFETY: installed hook; `EnemyOnSpawnFn` is the signature of the target.
+    unsafe { ENEMY_ON_SPAWN.original::<EnemyOnSpawnFn>()(this) };
+    super::enemy_health::on_spawn(this);
 }
 
 unsafe extern "C" fn hooked_cosmetic_loops(this: ValuableDirector) -> i32 {
