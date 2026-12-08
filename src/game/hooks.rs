@@ -92,186 +92,191 @@ static UNLIMITED_RAYCAST: AtomicBool = AtomicBool::new(false);
 /// Effectively unlimited grab range in meters.
 const UNLIMITED_RANGE: f32 = 999_999.0;
 
-/// Installs every hook.
+/// Installs the player loop hooks, which drive every feature, and then each feature hook on its own.
+///
+/// A feature hook that cannot be installed, for example because another mod patched the same method in a way MinHook cannot follow, is skipped: only the features that rely on it stop working.
+/// Returns the errors of the skipped hooks.
 ///
 /// # Errors
 ///
-/// Returns [`HookError`] for the first hook that cannot be installed.
+/// Returns [`HookError`] if a player loop hook cannot be installed, since no feature runs without them.
 ///
 /// # Panics
 ///
 /// Panics if the class bindings are not resolved; startup resolves them first.
-pub(crate) fn install(loops: &LoopFunctions) -> Result<(), HookError> {
+pub(crate) fn install(loops: &LoopFunctions) -> Result<Vec<HookError>, HookError> {
+    // SAFETY: the targets are the native update functions of the player loop steps, which take no arguments and return nothing, like the detours.
+    unsafe {
+        LOOP_SCRIPT_UPDATE.install(
+            loops.script_update,
+            hooked_script_update as LoopFn as *mut c_void,
+        )?;
+        LOOP_FRAME_STARTED.install(
+            loops.frame_started,
+            hooked_frame_started as LoopFn as *mut c_void,
+        )?;
+        LOOP_PRESENT_AFTER_DRAW.install(
+            loops.present_after_draw,
+            hooked_present_after_draw as LoopFn as *mut c_void,
+        )?;
+    }
+
+    let mut skipped = Vec::new();
     macro_rules! hook {
         ($hook:ident, $target:expr, $detour:ident as $ty:ty) => {
-            $hook.install($target, $detour as $ty as *mut c_void)?
+            // SAFETY: each target is the JIT-compiled code of the named method, and each detour mirrors its signature in the platform ABI: `this` first for instance methods, no hidden method argument.
+            if let Err(error) = unsafe { $hook.install($target, $detour as $ty as *mut c_void) } {
+                skipped.push(error);
+            }
         };
     }
 
-    // SAFETY: each target is the JIT-compiled code of the named method (or the native player loop function), and each detour mirrors its signature in the platform ABI: `this` first for instance methods, no hidden method argument.
-    unsafe {
-        hook!(
-            PLAYER_HEALTH_HURT,
-            PlayerHealth::hurt().native(),
-            hooked_hurt as HurtFn
-        );
-        hook!(
-            PLAYER_AVATAR_PLAYER_DEATH,
-            PlayerAvatar::player_death().native(),
-            hooked_player_death as PlayerDeathFn
-        );
-        hook!(
-            PLAYER_CONTROLLER_FIXED_UPDATE,
-            PlayerController::fixed_update().native(),
-            hooked_controller_fixed_update as ControllerFn
-        );
-        hook!(
-            PLAYER_CONTROLLER_UPDATE,
-            PlayerController::update().native(),
-            hooked_controller_update as ControllerFn
-        );
-        hook!(
-            PLAYER_TUMBLE_TUMBLE_REQUEST,
-            PlayerTumble::tumble_request().native(),
-            hooked_tumble_request as TumbleRequestFn
-        );
-        hook!(
-            FLASHLIGHT_CONTROLLER_UPDATE,
-            FlashlightController::update().native(),
-            hooked_flashlight_update as FlashlightUpdateFn
-        );
-        hook!(
-            ITEM_UPGRADE_UPDATE,
-            ItemUpgrade::update().native(),
-            hooked_upgrade_update as UpgradeUpdateFn
-        );
-        hook!(
-            ITEM_HEALTH_PACK_UPDATE,
-            ItemHealthPack::update().native(),
-            hooked_health_pack_update as HealthPackUpdateFn
-        );
-        hook!(
-            GRAB_MANIPULATION,
-            PhysGrabObject::physics_grabbing_manipulation().native(),
-            hooked_grab_manipulation as GrabManipulationFn
-        );
-        hook!(
-            BUILD_COMMAND_BUFFERS,
-            PostProcessLayer::build_command_buffers().native(),
-            hooked_build_command_buffers as BuildCommandBuffersFn
-        );
-        hook!(
-            VISUALS_UPDATE,
-            PlayerAvatarVisuals::update().native(),
-            hooked_visuals_update as VisualsUpdateFn
-        );
-        hook!(
-            GRAB_LOGIC,
-            PhysGrabber::phys_grab_logic().native(),
-            hooked_grab_logic as GrabLogicFn
-        );
-        hook!(
-            RAY_CHECK,
-            PhysGrabber::ray_check().native(),
-            hooked_ray_check as RayCheckFn
-        );
-        hook!(
-            PHYSICS_RAYCAST,
-            Physics::raycast().native(),
-            hooked_raycast as RaycastFn
-        );
-        hook!(
-            IMPACT_BREAK,
-            PhysGrabObjectImpactDetector::break_object().native(),
-            hooked_break as BreakFn
-        );
-        hook!(
-            IMPACT_DESTROY,
-            PhysGrabObjectImpactDetector::destroy_object().native(),
-            hooked_destroy_object as DestroyObjectFn
-        );
-        hook!(
-            BATTERY_UPDATE,
-            ItemBattery::update().native(),
-            hooked_battery_update as BatteryUpdateFn
-        );
-        hook!(
-            CAMERA_PRE_RENDER,
-            Camera::fire_on_pre_render().native(),
-            hooked_pre_render as PreRenderFn
-        );
-        hook!(
-            GUN_UPDATE,
-            ItemGun::update().native(),
-            hooked_gun_update as GunUpdateFn
-        );
-        hook!(
-            GUN_FIXED_UPDATE,
-            ItemGun::fixed_update().native(),
-            hooked_gun_fixed_update as GunUpdateFn
-        );
-        hook!(
-            SET_RUN_LEVEL,
-            RunManager::set_run_level().native(),
-            hooked_set_run_level as SetRunLevelFn
-        );
-        hook!(
-            OVER_CHARGE,
-            PhysGrabber::phys_grab_over_charge().native(),
-            hooked_over_charge as OverChargeFn
-        );
-        hook!(
-            HEAD_ENERGY,
-            SpectateCamera::head_energy_logic().native(),
-            hooked_head_energy as HeadEnergyFn
-        );
-        hook!(
-            ENEMY_FIXED_UPDATE,
-            EnemyRigidbody::fixed_update().native(),
-            hooked_enemy_fixed_update as EnemyFixedUpdateFn
-        );
-        hook!(
-            ENEMY_HURT_RPC,
-            EnemyHealth::hurt_rpc().native(),
-            hooked_enemy_hurt_rpc as EnemyHurtRpcFn
-        );
-        hook!(
-            ENEMY_ON_SPAWN,
-            EnemyHealth::on_spawn().native(),
-            hooked_enemy_on_spawn as EnemyOnSpawnFn
-        );
-        hook!(
-            COSMETIC_LOOPS,
-            ValuableDirector::cosmetic_loops_clamped_get().native(),
-            hooked_cosmetic_loops as CosmeticLoopsFn
-        );
-        hook!(
-            EXTRACTION_STATE_SET,
-            ExtractionPoint::state_set().native(),
-            hooked_state_set as StateSetFn
-        );
-        hook!(
-            NEW_GAME,
-            MenuPageSaves::on_new_game().native(),
-            hooked_new_game as NewGameFn
-        );
-        hook!(
-            LOOP_SCRIPT_UPDATE,
-            loops.script_update,
-            hooked_script_update as LoopFn
-        );
-        hook!(
-            LOOP_FRAME_STARTED,
-            loops.frame_started,
-            hooked_frame_started as LoopFn
-        );
-        hook!(
-            LOOP_PRESENT_AFTER_DRAW,
-            loops.present_after_draw,
-            hooked_present_after_draw as LoopFn
-        );
-    }
-    Ok(())
+    hook!(
+        PLAYER_HEALTH_HURT,
+        PlayerHealth::hurt().native(),
+        hooked_hurt as HurtFn
+    );
+    hook!(
+        PLAYER_AVATAR_PLAYER_DEATH,
+        PlayerAvatar::player_death().native(),
+        hooked_player_death as PlayerDeathFn
+    );
+    hook!(
+        PLAYER_CONTROLLER_FIXED_UPDATE,
+        PlayerController::fixed_update().native(),
+        hooked_controller_fixed_update as ControllerFn
+    );
+    hook!(
+        PLAYER_CONTROLLER_UPDATE,
+        PlayerController::update().native(),
+        hooked_controller_update as ControllerFn
+    );
+    hook!(
+        PLAYER_TUMBLE_TUMBLE_REQUEST,
+        PlayerTumble::tumble_request().native(),
+        hooked_tumble_request as TumbleRequestFn
+    );
+    hook!(
+        FLASHLIGHT_CONTROLLER_UPDATE,
+        FlashlightController::update().native(),
+        hooked_flashlight_update as FlashlightUpdateFn
+    );
+    hook!(
+        ITEM_UPGRADE_UPDATE,
+        ItemUpgrade::update().native(),
+        hooked_upgrade_update as UpgradeUpdateFn
+    );
+    hook!(
+        ITEM_HEALTH_PACK_UPDATE,
+        ItemHealthPack::update().native(),
+        hooked_health_pack_update as HealthPackUpdateFn
+    );
+    hook!(
+        GRAB_MANIPULATION,
+        PhysGrabObject::physics_grabbing_manipulation().native(),
+        hooked_grab_manipulation as GrabManipulationFn
+    );
+    hook!(
+        BUILD_COMMAND_BUFFERS,
+        PostProcessLayer::build_command_buffers().native(),
+        hooked_build_command_buffers as BuildCommandBuffersFn
+    );
+    hook!(
+        VISUALS_UPDATE,
+        PlayerAvatarVisuals::update().native(),
+        hooked_visuals_update as VisualsUpdateFn
+    );
+    hook!(
+        GRAB_LOGIC,
+        PhysGrabber::phys_grab_logic().native(),
+        hooked_grab_logic as GrabLogicFn
+    );
+    hook!(
+        RAY_CHECK,
+        PhysGrabber::ray_check().native(),
+        hooked_ray_check as RayCheckFn
+    );
+    hook!(
+        PHYSICS_RAYCAST,
+        Physics::raycast().native(),
+        hooked_raycast as RaycastFn
+    );
+    hook!(
+        IMPACT_BREAK,
+        PhysGrabObjectImpactDetector::break_object().native(),
+        hooked_break as BreakFn
+    );
+    hook!(
+        IMPACT_DESTROY,
+        PhysGrabObjectImpactDetector::destroy_object().native(),
+        hooked_destroy_object as DestroyObjectFn
+    );
+    hook!(
+        BATTERY_UPDATE,
+        ItemBattery::update().native(),
+        hooked_battery_update as BatteryUpdateFn
+    );
+    hook!(
+        CAMERA_PRE_RENDER,
+        Camera::fire_on_pre_render().native(),
+        hooked_pre_render as PreRenderFn
+    );
+    hook!(
+        GUN_UPDATE,
+        ItemGun::update().native(),
+        hooked_gun_update as GunUpdateFn
+    );
+    hook!(
+        GUN_FIXED_UPDATE,
+        ItemGun::fixed_update().native(),
+        hooked_gun_fixed_update as GunUpdateFn
+    );
+    hook!(
+        SET_RUN_LEVEL,
+        RunManager::set_run_level().native(),
+        hooked_set_run_level as SetRunLevelFn
+    );
+    hook!(
+        OVER_CHARGE,
+        PhysGrabber::phys_grab_over_charge().native(),
+        hooked_over_charge as OverChargeFn
+    );
+    hook!(
+        HEAD_ENERGY,
+        SpectateCamera::head_energy_logic().native(),
+        hooked_head_energy as HeadEnergyFn
+    );
+    hook!(
+        ENEMY_FIXED_UPDATE,
+        EnemyRigidbody::fixed_update().native(),
+        hooked_enemy_fixed_update as EnemyFixedUpdateFn
+    );
+    hook!(
+        ENEMY_HURT_RPC,
+        EnemyHealth::hurt_rpc().native(),
+        hooked_enemy_hurt_rpc as EnemyHurtRpcFn
+    );
+    hook!(
+        ENEMY_ON_SPAWN,
+        EnemyHealth::on_spawn().native(),
+        hooked_enemy_on_spawn as EnemyOnSpawnFn
+    );
+    hook!(
+        COSMETIC_LOOPS,
+        ValuableDirector::cosmetic_loops_clamped_get().native(),
+        hooked_cosmetic_loops as CosmeticLoopsFn
+    );
+    hook!(
+        EXTRACTION_STATE_SET,
+        ExtractionPoint::state_set().native(),
+        hooked_state_set as StateSetFn
+    );
+    hook!(
+        NEW_GAME,
+        MenuPageSaves::on_new_game().native(),
+        hooked_new_game as NewGameFn
+    );
+    Ok(skipped)
 }
 
 fn flag(value: MonoBool) -> bool {

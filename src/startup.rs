@@ -127,6 +127,16 @@ fn initialize(module: usize) -> Result<(), StartupError> {
 
     input::install()?;
 
+    // Game hooks go in before the menu, so a failure that stops every feature also keeps the menu away instead of leaving a menu that does nothing.
+    let skipped = game::hooks::install(&loops)?;
+    for error in &skipped {
+        crate::log_warn!("{error}; the features that rely on it are off");
+    }
+    match skipped.len() {
+        0 => crate::log_info!("game hooks installed"),
+        count => crate::log_info!("game hooks installed, {count} skipped"),
+    }
+
     crate::log_info!("waiting for Direct3D 11...");
     // SAFETY: querying a module handle has no preconditions.
     while unsafe { GetModuleHandleW(w!("d3d11.dll")) }.is_err() {
@@ -144,9 +154,6 @@ fn initialize(module: usize) -> Result<(), StartupError> {
     crate::log_info!(
         "graphics hooked (if the menu does not appear, launch the game with -force-d3d11)"
     );
-
-    game::hooks::install(&loops)?;
-    crate::log_info!("game hooks installed");
 
     if config::profile_exists(config::DEFAULT_PROFILE) {
         match config::load_profile(config::DEFAULT_PROFILE) {

@@ -5,7 +5,7 @@
 //!
 //! 1. waits for the Mono runtime and for the first managed `Update` call;
 //! 2. resolves game classes by name ([`game::classes`]);
-//! 3. installs WinAPI input hooks ([`input`]), the DX11 `Present` hook with the ImGui menu ([`ui`]) and game method hooks ([`game::hooks`]);
+//! 3. installs WinAPI input hooks ([`input`]), player loop and game method hooks ([`game::hooks`]) and the DX11 `Present` hook with the ImGui menu ([`ui`]);
 //! 4. loads the `default` profile ([`config`]).
 //!
 //! Diagnostics are written to `repo_cheat_menu.log` in the game directory.

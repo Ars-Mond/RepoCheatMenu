@@ -37,8 +37,8 @@ Rendering and the DX11 `Present` hook come from the [`hudhook`](https://github.c
 4. A temporary `mono_runtime_invoke` hook waits for the first managed `Update` call, after which game classes are initialized.
 5. Attach the thread to Mono, resolve the engine and game bindings by name, find the native functions of three player loop steps, detach.
 6. Install `user32.dll` hooks (cursor, keyboard, message loop).
-7. Wait for `d3d11.dll` and hook `Present` with the ImGui menu.
-8. Install game and player loop hooks, load the `default` profile.
+7. Install the player loop hooks, then the game hooks one by one: a game hook that cannot be installed is logged and skipped, so only the features that rely on it stop working.
+8. Wait for `d3d11.dll`, hook `Present` with the ImGui menu, load the `default` profile.
 
 ## Threads
 
