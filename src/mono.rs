@@ -6,6 +6,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 
@@ -228,11 +229,16 @@ pub(crate) struct Api {
     string_new: unsafe extern "C" fn(*mut MonoDomain, *const c_char) -> ObjPtr,
     array_new: unsafe extern "C" fn(*mut MonoDomain, *mut MonoClass, usize) -> ObjPtr,
     gc_wbarrier_set_arrayref: unsafe extern "C" fn(ObjPtr, *mut c_void, ObjPtr),
-    gchandle_new: unsafe extern "C" fn(ObjPtr, MonoBool) -> u32,
-    gchandle_new_weakref: unsafe extern "C" fn(ObjPtr, MonoBool) -> u32,
-    gchandle_get_target: unsafe extern "C" fn(u32) -> ObjPtr,
-    gchandle_free: unsafe extern "C" fn(u32),
+    gchandle_new: unsafe extern "C" fn(ObjPtr, MonoBool) -> GcHandle,
+    gchandle_new_weakref: unsafe extern "C" fn(ObjPtr, MonoBool) -> GcHandle,
+    gchandle_get_target: unsafe extern "C" fn(GcHandle) -> ObjPtr,
+    gchandle_free: unsafe extern "C" fn(GcHandle),
 }
+
+/// A GC handle of the `mono_gchandle_*_v2` functions.
+///
+/// Unity's Mono hands out handles as addresses inside its handle pages. The legacy `mono_gchandle_*` functions take and return them as `uint32_t`, which cuts off the upper half on 64-bit and makes the runtime read a wrong address.
+type GcHandle = usize;
 
 // SAFETY: the table only holds addresses of runtime exports, which are immutable and callable from any thread attached to the runtime.
 unsafe impl Send for Api {}
@@ -349,10 +355,10 @@ pub(crate) fn load(module: HMODULE) -> Result<(), MonoError> {
         string_new: resolve!(c"mono_string_new"),
         array_new: resolve!(c"mono_array_new"),
         gc_wbarrier_set_arrayref: resolve!(c"mono_gc_wbarrier_set_arrayref"),
-        gchandle_new: resolve!(c"mono_gchandle_new"),
-        gchandle_new_weakref: resolve!(c"mono_gchandle_new_weakref"),
-        gchandle_get_target: resolve!(c"mono_gchandle_get_target"),
-        gchandle_free: resolve!(c"mono_gchandle_free"),
+        gchandle_new: resolve!(c"mono_gchandle_new_v2"),
+        gchandle_new_weakref: resolve!(c"mono_gchandle_new_weakref_v2"),
+        gchandle_get_target: resolve!(c"mono_gchandle_get_target_v2"),
+        gchandle_free: resolve!(c"mono_gchandle_free_v2"),
     };
     // A repeated load keeps the first table; both point into the same module.
     let _ = API.set(api);
@@ -1003,7 +1009,7 @@ pub(crate) unsafe fn pin(object: ObjPtr) {
 
 /// A weak GC handle: refers to a managed object without keeping it alive.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct WeakHandle(u32);
+pub(crate) struct WeakHandle(NonZeroUsize);
 
 impl WeakHandle {
     /// Creates a weak handle to `object`, or `None` for null.
@@ -1017,7 +1023,7 @@ impl WeakHandle {
         }
         // SAFETY: forwarded from the caller.
         let handle = unsafe { (api().gchandle_new_weakref)(object, 0) };
-        (handle != 0).then_some(Self(handle))
+        NonZeroUsize::new(handle).map(Self)
     }
 
     /// The object, or null once it was collected.
@@ -1027,14 +1033,14 @@ impl WeakHandle {
     /// Must be called on an attached thread.
     pub(crate) unsafe fn target(&self) -> ObjPtr {
         // SAFETY: the handle stays valid until it is dropped.
-        unsafe { (api().gchandle_get_target)(self.0) }
+        unsafe { (api().gchandle_get_target)(self.0.get()) }
     }
 }
 
 impl Drop for WeakHandle {
     fn drop(&mut self) {
         // SAFETY: the handle came from `new` and is freed exactly once, here; handles are only created and dropped on the main thread, which is attached.
-        unsafe { (api().gchandle_free)(self.0) };
+        unsafe { (api().gchandle_free)(self.0.get()) };
     }
 }
 
@@ -1213,6 +1219,13 @@ unsafe fn dictionary_pairs_inner<V: Copy>(dict: ObjPtr) -> Option<Vec<(ObjPtr, V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weak_handles_keep_the_full_pointer_width() {
+        // Unity's Mono hands out GC handles as addresses inside handle pages; a 32-bit handle loses the upper half and crashes the runtime when used.
+        assert_eq!(size_of::<WeakHandle>(), size_of::<usize>());
+        assert_eq!(size_of::<Option<WeakHandle>>(), size_of::<usize>());
+    }
 
     #[test]
     fn collect_keeps_every_error() {
