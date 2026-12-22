@@ -4,7 +4,8 @@
 
 use super::binding::{call_thunk, mono_class};
 use super::unity::{
-    self, CallResult, Camera, GameObject, PhotonView, Quaternion, Transform, Vector3, require,
+    self, CallResult, Camera, GameObject, PhotonView, Quaternion, Transform, Vector2, Vector3,
+    require,
 };
 use crate::mono::{ANY, MethodQuery::Params, MonoBool, MonoError, ObjPtr};
 
@@ -110,7 +111,74 @@ mono_class! {
         field phys_grab_object: PhysGrabObject = c"physGrabObject";
         field shop_item: MonoBool = c"shopItem";
         field value: i32 = c"value";
+        field instance_name: ObjPtr = c"instanceName";
         method value_discount = (c"ValueDiscount", Params(2));
+    }
+}
+
+mono_class! {
+    /// `ItemEquippable`: the part of an item that lets it go into an inventory slot.
+    pub(crate) struct ItemEquippable in item_equippable = (ASM, c"", c"ItemEquippable") {
+        method request_equip = (c"RequestEquip", Params(2));
+    }
+}
+
+mono_class! {
+    /// `Inventory`: the inventory slots of the local player, which the HUD slots register with by index.
+    pub(crate) struct Inventory in inventory = (ASM, c"", c"Inventory") {
+        field inventory_spots: ObjPtr = c"inventorySpots";
+        static instance: Inventory = c"instance";
+    }
+}
+
+mono_class! {
+    /// `InventorySpot`: one inventory slot of the HUD, a `SemiUI` element.
+    pub(crate) struct InventorySpot in inventory_spot = (ASM, c"", c"InventorySpot") {
+        field inventory_spot_index: i32 = c"inventorySpotIndex";
+        field show_position: Vector2 = c"showPosition";
+        field hide_position: Vector2 = c"hidePosition";
+        field original_scale: Vector3 = c"originalScale";
+        method get_current_item = (c"get_CurrentItem", Params(0));
+        method handle_input = (c"HandleInput", Params(0));
+    }
+}
+
+mono_class! {
+    /// `BatteryVisualLogic`: the battery bars of an item, shown in its inventory slot.
+    pub(crate) struct BatteryVisualLogic in battery_visual_logic = (ASM, c"", c"BatteryVisualLogic") {
+        field bars: ObjPtr = c"bars";
+        field battery_bar_container: Transform = c"batteryBarContainer";
+        field target_scale_original: f32 = c"targetScaleOriginal";
+        field target_position_original: Vector3 = c"targetPositionOriginal";
+    }
+}
+
+mono_class! {
+    /// `InventoryUI`: the HUD row of inventory slots, laid out around a center from the slots found when it wakes up.
+    pub(crate) struct InventoryUi in inventory_ui = (ASM, c"", c"InventoryUI") {
+        field inventory_spots: ObjPtr = c"inventorySpots";
+        field binding_font_sizes: ObjPtr = c"bindingFontSizes";
+        field no_item_font_sizes: ObjPtr = c"noItemFontSizes";
+        field slot_positions_x: ObjPtr = c"slotPositionsX";
+        field slot_center_x: f32 = c"slotCenterX";
+        static instance: InventoryUi = c"instance";
+        method layout_setup = (c"LayoutSetup", Params(0));
+    }
+}
+
+mono_class! {
+    /// `InputGlyphText`: a text whose template tags, such as `[inventory1]`, show the bound keys.
+    pub(crate) struct InputGlyphText in input_glyph_text = (ASM, c"", c"InputGlyphText") {
+        field template: ObjPtr = c"template";
+        method set_template = (c"SetTemplate", Params(1));
+    }
+}
+
+mono_class! {
+    /// `InputManager`: the game's input, which ignores gameplay keys while movement input is off, for example while the chat is open.
+    pub(crate) struct InputManager in input_manager = (ASM, c"", c"InputManager") {
+        field disable_movement_timer: f32 = c"disableMovementTimer";
+        static instance: InputManager = c"instance";
     }
 }
 
@@ -760,6 +828,13 @@ pub(crate) fn resolve_all() -> Result<(), MonoError> {
         FlashlightController::resolve(),
         ItemToggle::resolve(),
         ItemAttributes::resolve(),
+        ItemEquippable::resolve(),
+        Inventory::resolve(),
+        InventorySpot::resolve(),
+        BatteryVisualLogic::resolve(),
+        InventoryUi::resolve(),
+        InputGlyphText::resolve(),
+        InputManager::resolve(),
         ItemUpgrade::resolve(),
         ItemHealthPack::resolve(),
         SemiFunc::resolve(),

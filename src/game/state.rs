@@ -527,6 +527,8 @@ pub(crate) enum Command {
     SetCinematic(bool),
     /// Lowers the price of the shop item in the local player's hands, or the one held last, by the discount from the settings.
     DiscountShopItem,
+    /// Puts the item in the local player's hands into the fourth inventory slot, or takes the item out of it, like the game's keys of the other slots.
+    UseExtraSlot,
     /// Switches the free camera's movement smoothing.
     SetFreecamSmoothing(bool),
     UnlockAllCosmetics,

@@ -21,7 +21,9 @@ use hudhook::windows::Win32::System::LibraryLoader::{
     GetModuleHandleExW, GetModuleHandleW, GetProcAddress,
 };
 use hudhook::windows::Win32::System::SystemServices::IMAGE_DOS_HEADER;
-use hudhook::windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use hudhook::windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetKeyNameTextW, MAPVK_VK_TO_VSC, MapVirtualKeyW,
+};
 use hudhook::windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE,
 };
@@ -346,6 +348,58 @@ pub(crate) fn is_modifier_key(vk: i32) -> bool {
     matches!(vk, VK_SHIFT..=VK_MENU | VK_LSHIFT..=VK_RMENU | 0x5B | 0x5C)
 }
 
+/// Returns a human-readable name of a hotkey, e.g. `~`, `F5` or `Ctrl+Shift+F`.
+pub(crate) fn hotkey_name(hotkey: i32) -> String {
+    format!(
+        "{}{}",
+        modifier_prefix(hotkey),
+        key_name(settings::hotkey_key(hotkey))
+    )
+}
+
+/// Returns the modifiers of a hotkey as a `Ctrl+Shift+Alt+` style prefix, in that fixed order.
+fn modifier_prefix(hotkey: i32) -> String {
+    [
+        (settings::HOTKEY_CTRL, "Ctrl+"),
+        (settings::HOTKEY_SHIFT, "Shift+"),
+        (settings::HOTKEY_ALT, "Alt+"),
+    ]
+    .into_iter()
+    .filter(|&(flag, _)| hotkey & flag != 0)
+    .map(|(_, name)| name)
+    .collect()
+}
+
+/// Returns a human-readable name of a virtual key, e.g. `~` or `F5`.
+fn key_name(vk: i32) -> String {
+    if let Some(index) = TRACKED_MOUSE_BUTTONS
+        .iter()
+        .position(|&button| button == vk)
+    {
+        // The buttons are listed in order: right is mouse 2, middle is mouse 3, the side buttons are 4 and 5.
+        return format!("Mouse{}", index + 2);
+    }
+    let fallback = || format!("VK 0x{vk:02X}");
+    let Ok(code) = u32::try_from(vk) else {
+        return fallback();
+    };
+
+    // SAFETY: MapVirtualKeyW accepts any code and returns 0 for unknown keys.
+    let scan = unsafe { MapVirtualKeyW(code, MAPVK_VK_TO_VSC) };
+    if scan == 0 {
+        return fallback();
+    }
+    let mut buf = [0u16; 64];
+    // GetKeyNameTextW expects the scan code in bits 16..24 of an lParam-style value; scan codes fit in 8 bits.
+    let lparam = i32::try_from(scan << 16).unwrap_or(0);
+    // SAFETY: `buf` is a valid writable buffer; the function writes at most its length.
+    let len = unsafe { GetKeyNameTextW(lparam, &mut buf) };
+    match usize::try_from(len) {
+        Ok(len) if len > 0 => String::from_utf16_lossy(buf.get(..len).unwrap_or(&[])),
+        _ => fallback(),
+    }
+}
+
 /// Applies a pending open/close request. Must run on the window thread.
 fn process_menu_toggle() {
     if MENU_TOGGLE_REQUESTED.swap(false, Ordering::AcqRel) {
@@ -615,6 +669,14 @@ unsafe extern "system" fn hooked_get_message_w(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modifier_prefix_lists_flags_in_order() {
+        assert_eq!(modifier_prefix(0x46), "");
+        let all = 0x46 | settings::HOTKEY_ALT | settings::HOTKEY_SHIFT | settings::HOTKEY_CTRL;
+        assert_eq!(modifier_prefix(all), "Ctrl+Shift+Alt+");
+        assert_eq!(modifier_prefix(0x46 | settings::HOTKEY_ALT), "Alt+");
+    }
 
     #[test]
     fn mouse_buttons_follow_window_messages() {

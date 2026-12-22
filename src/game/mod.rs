@@ -6,6 +6,7 @@ pub(crate) mod classes;
 pub(crate) mod discount;
 pub(crate) mod enemy_health;
 pub(crate) mod hooks;
+pub(crate) mod inventory;
 pub(crate) mod pack;
 pub(crate) mod player_loop;
 pub(crate) mod radar;

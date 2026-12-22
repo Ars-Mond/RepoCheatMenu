@@ -620,6 +620,13 @@ pub(crate) fn on_post_late_update() {
         super::radar::reset();
         super::enemy_health::reset();
     }
+    if let Err(error) = super::inventory::tick(
+        cheat.items.extra_slot,
+        settings::app().extra_slot_key,
+        in_game(),
+    ) {
+        report("fourth inventory slot", error);
+    }
     state::publish_view(build_view());
 
     if let Err(error) = apply_box_spawn(cheat.cosmetics.box_spawn) {
@@ -851,6 +858,7 @@ fn execute(command: &Command, host: bool) -> CallResult<()> {
             let unit = (next_random() >> 40) as f32 / (1u64 << 24) as f32;
             super::discount::apply(super::discount::fraction(settings::cheat().items, unit))
         }
+        Command::UseExtraSlot => super::inventory::use_slot(),
         Command::SetFreecam(enabled) => set_freecam(enabled),
         Command::SetFreecamSmoothing(enabled) => set_freecam_smoothing(enabled),
         Command::UnlockAllCosmetics => {
@@ -1778,7 +1786,7 @@ fn apply_no_aggro(cheat: &CheatSettings) -> CallResult<()> {
 /// Finds a method with `params` parameters on the runtime class of `collection`.
 ///
 /// Constructed generics such as `List<string>` cannot be looked up by name, so the class is taken from a live instance. `label` names the method in errors.
-fn collection_method(
+pub(crate) fn collection_method(
     collection: ObjPtr,
     name: &'static CStr,
     params: i32,

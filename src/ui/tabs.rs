@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use hudhook::imgui::{Direction, ItemHoveredFlags, StyleColor, TreeNodeFlags, Ui};
 
 use super::lang::{self, Text};
-use super::{HotkeyTarget, Menu, hotkey_name, save_app_settings};
+use super::{HotkeyTarget, Menu, save_app_settings};
 use crate::game::state::{
     BackupResult, COSMETIC_RARITIES, Command, CosmeticInfo, CosmeticStage, GameView,
     HealthPackKind, MAX_TOKENS_PER_ADD, ObjectId, PackView, PlayerInfo, UpgradeKind, UsableItem,
@@ -906,7 +906,7 @@ pub(super) fn valuables(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     );
 }
 
-/// "Items": guns, cosmetic boxes and item spawning.
+/// "Items": guns, the fourth inventory slot, cosmetic boxes and item spawning.
 pub(super) fn items(menu: &mut Menu, ctx: &mut TabContext<'_>) {
     split(
         ctx,
@@ -918,6 +918,19 @@ pub(super) fn items(menu: &mut Menu, ctx: &mut TabContext<'_>) {
                 ctx.host_checkbox(Text::MaxBatteryGun, &mut items.inf_battery);
                 ui.checkbox(ctx.t(Text::LaserCrosshair), &mut items.laser);
                 ctx.cheat.items = items;
+            }
+            if ctx.section(Text::InventoryHeader) {
+                let mut items = ctx.cheat.items;
+                ui.checkbox(ctx.t(Text::ExtraSlot), &mut items.extra_slot);
+                ctx.tooltip(Text::ExtraSlotHint);
+                ctx.cheat.items = items;
+                ui.same_line();
+                toggle_hotkey(
+                    ctx,
+                    menu,
+                    HotkeyTarget::ExtraSlot,
+                    Text::ExtraSlotHotkeyHint,
+                );
             }
             cosmetic_boxes(ctx, menu);
         },
@@ -1106,6 +1119,7 @@ fn toggle_hotkey_field(app: &mut settings::AppSettings, target: HotkeyTarget) ->
         HotkeyTarget::Aimbot => Some(&mut app.aimbot_key),
         HotkeyTarget::Cinematic => Some(&mut app.cinematic_key),
         HotkeyTarget::Discount => Some(&mut app.discount_key),
+        HotkeyTarget::ExtraSlot => Some(&mut app.extra_slot_key),
         HotkeyTarget::Menu => None,
     }
 }
@@ -1122,7 +1136,7 @@ fn toggle_hotkey(ctx: &TabContext<'_>, menu: &mut Menu, target: HotkeyTarget, hi
     } else if key == 0 {
         ctx.t(Text::NoHotkey).to_owned()
     } else {
-        hotkey_name(key)
+        input::hotkey_name(key)
     };
     if ui.small_button(format!("{label}###hotkey_{target:?}")) {
         menu.capturing = Some(target);
@@ -1976,7 +1990,7 @@ fn settings_general(ctx: &mut TabContext<'_>, menu: &mut Menu) {
         let hotkey = if menu.capturing == Some(HotkeyTarget::Menu) {
             ctx.t(Text::PressAnyKey).to_owned()
         } else {
-            hotkey_name(app.menu_key)
+            input::hotkey_name(app.menu_key)
         };
         let width = ui.calc_item_width();
         if ui.button_with_size(format!("{hotkey}###hotkey"), [width, 0.0]) {

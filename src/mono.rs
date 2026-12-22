@@ -1081,6 +1081,23 @@ pub(crate) unsafe fn array_slice<'a, T>(array: ObjPtr) -> &'a [T] {
     }
 }
 
+/// Returns the elements of a managed array of `T` for writing.
+///
+/// # Safety
+///
+/// Same as [`array_slice`]. In addition, `T` must be a value type that holds no references, so the writes need no GC write barrier, and nothing else may read or write the elements while the slice is used.
+pub(crate) unsafe fn array_slice_mut<'a, T>(array: ObjPtr) -> &'a mut [T] {
+    if array.is_null() {
+        return &mut [];
+    }
+    let base = array.cast::<u8>();
+    // SAFETY: a live array stores its length after the bounds pointer and the elements at ARRAY_DATA_OFFSET; exclusive access is guaranteed by the caller.
+    unsafe {
+        let len = base.add(ARRAY_LENGTH_OFFSET).cast::<usize>().read();
+        std::slice::from_raw_parts_mut(base.add(ARRAY_DATA_OFFSET).cast::<T>(), len)
+    }
+}
+
 /// Field offsets of `System.Collections.Generic.List<T>`.
 #[derive(Clone, Copy)]
 struct ListLayout {

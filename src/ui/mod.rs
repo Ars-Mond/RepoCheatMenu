@@ -14,9 +14,6 @@ use std::time::{Duration, Instant};
 use hudhook::imgui::{
     Condition, ConfigFlags, Context, FontConfig, FontGlyphRanges, FontSource, Io, Ui,
 };
-use hudhook::windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyNameTextW, MAPVK_VK_TO_VSC, MapVirtualKeyW,
-};
 use hudhook::{ImguiRenderLoop, MessageFilter, RenderContext};
 
 use self::lang::Text;
@@ -72,6 +69,8 @@ enum HotkeyTarget {
     Cinematic,
     /// Discounts the held or last held shop item.
     Discount,
+    /// Puts the held item into the fourth inventory slot or takes it out.
+    ExtraSlot,
 }
 
 /// Whether `hotkey` went down since the previous poll; `was_down` keeps the state between polls. Hotkey `0` means none.
@@ -91,6 +90,7 @@ pub(crate) struct Menu {
     freecam_key_was_down: bool,
     cinematic_key_was_down: bool,
     discount_key_was_down: bool,
+    extra_slot_key_was_down: bool,
     /// Applies the saved window layout, or the default one, on the next frame: set at startup and by "reset window".
     restore_window: bool,
     /// The hotkey that the next key press is assigned to.
@@ -141,6 +141,7 @@ impl Menu {
             freecam_key_was_down: false,
             cinematic_key_was_down: false,
             discount_key_was_down: false,
+            extra_slot_key_was_down: false,
             restore_window: true,
             capturing: None,
             icons: esp::Icons::default(),
@@ -225,18 +226,27 @@ impl Menu {
         }
     }
 
-    /// Polls the toggle hotkeys: "freeze extraction" (host only), the free camera, the cinematic mode and the shop discount (host only).
+    /// Polls the toggle hotkeys: "freeze extraction" (host only), the free camera, the cinematic mode, the shop discount (host only) and the fourth inventory slot.
     ///
     /// Presses are ignored while the menu is open and a text field has focus, so typing a letter that happens to be a hotkey does not toggle anything.
+    /// The inventory slot key works only while the menu is closed, like the game's keys of the other slots, which the open menu keeps from the game.
     fn poll_toggle_hotkeys(&mut self, typing: bool) {
         let app = settings::app();
         let freeze = fresh_press(app.freeze_extraction_key, &mut self.freeze_key_was_down);
         let freecam = fresh_press(app.freecam_key, &mut self.freecam_key_was_down);
         let cinematic = fresh_press(app.cinematic_key, &mut self.cinematic_key_was_down);
         let discount = fresh_press(app.discount_key, &mut self.discount_key_was_down);
-        let typing = typing && MENU_VISIBLE.load(Ordering::Acquire);
-        if typing || self.capturing.is_some() || !(freeze || freecam || cinematic || discount) {
+        let visible = MENU_VISIBLE.load(Ordering::Acquire);
+        let slot = fresh_press(app.extra_slot_key, &mut self.extra_slot_key_was_down) && !visible;
+        let typing = typing && visible;
+        if typing
+            || self.capturing.is_some()
+            || !(freeze || freecam || cinematic || discount || slot)
+        {
             return;
+        }
+        if slot {
+            state::push_command(state::Command::UseExtraSlot);
         }
         let view = state::view();
         if freeze && !view.is_client {
@@ -294,6 +304,7 @@ impl Menu {
             &mut app.aimbot_key,
             &mut app.cinematic_key,
             &mut app.discount_key,
+            &mut app.extra_slot_key,
         ] {
             if *key == vk {
                 *key = 0;
@@ -321,6 +332,10 @@ impl Menu {
             HotkeyTarget::Discount => {
                 app.discount_key = vk;
                 self.discount_key_was_down = true;
+            }
+            HotkeyTarget::ExtraSlot => {
+                app.extra_slot_key = vk;
+                self.extra_slot_key_was_down = true;
             }
         }
         settings::set_app(app);
@@ -560,58 +575,6 @@ impl ImguiRenderLoop for Menu {
     }
 }
 
-/// Returns a human-readable name of a hotkey, e.g. `~`, `F5` or `Ctrl+Shift+F`.
-fn hotkey_name(hotkey: i32) -> String {
-    format!(
-        "{}{}",
-        modifier_prefix(hotkey),
-        key_name(settings::hotkey_key(hotkey))
-    )
-}
-
-/// Returns the modifiers of a hotkey as a `Ctrl+Shift+Alt+` style prefix, in that fixed order.
-fn modifier_prefix(hotkey: i32) -> String {
-    [
-        (settings::HOTKEY_CTRL, "Ctrl+"),
-        (settings::HOTKEY_SHIFT, "Shift+"),
-        (settings::HOTKEY_ALT, "Alt+"),
-    ]
-    .into_iter()
-    .filter(|&(flag, _)| hotkey & flag != 0)
-    .map(|(_, name)| name)
-    .collect()
-}
-
-/// Returns a human-readable name of a virtual key, e.g. `~` or `F5`.
-fn key_name(vk: i32) -> String {
-    if let Some(index) = input::TRACKED_MOUSE_BUTTONS
-        .iter()
-        .position(|&button| button == vk)
-    {
-        // The buttons are listed in order: right is mouse 2, middle is mouse 3, the side buttons are 4 and 5.
-        return format!("Mouse{}", index + 2);
-    }
-    let fallback = || format!("VK 0x{vk:02X}");
-    let Ok(code) = u32::try_from(vk) else {
-        return fallback();
-    };
-
-    // SAFETY: MapVirtualKeyW accepts any code and returns 0 for unknown keys.
-    let scan = unsafe { MapVirtualKeyW(code, MAPVK_VK_TO_VSC) };
-    if scan == 0 {
-        return fallback();
-    }
-    let mut buf = [0u16; 64];
-    // GetKeyNameTextW expects the scan code in bits 16..24 of an lParam-style value; scan codes fit in 8 bits.
-    let lparam = i32::try_from(scan << 16).unwrap_or(0);
-    // SAFETY: `buf` is a valid writable buffer; the function writes at most its length.
-    let len = unsafe { GetKeyNameTextW(lparam, &mut buf) };
-    match usize::try_from(len) {
-        Ok(len) if len > 0 => String::from_utf16_lossy(buf.get(..len).unwrap_or(&[])),
-        _ => fallback(),
-    }
-}
-
 // `ImguiRenderLoop` requires `Send + Sync` for hooks built from the menu, which holds only plain data.
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
@@ -621,14 +584,6 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn modifier_prefix_lists_flags_in_order() {
-        assert_eq!(modifier_prefix(0x46), "");
-        let all = 0x46 | settings::HOTKEY_ALT | settings::HOTKEY_SHIFT | settings::HOTKEY_CTRL;
-        assert_eq!(modifier_prefix(all), "Ctrl+Shift+Alt+");
-        assert_eq!(modifier_prefix(0x46 | settings::HOTKEY_ALT), "Alt+");
-    }
 
     #[test]
     fn glyph_ranges_merge_consecutive_characters() {

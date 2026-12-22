@@ -290,9 +290,12 @@ fn resolve_value_types() -> Result<(), MonoError> {
 mono_class! {
     /// `UnityEngine.Object`.
     pub(crate) struct Object in object = (c"UnityEngine.CoreModule", c"UnityEngine", c"Object") {
+        field cached_ptr: usize = c"m_CachedPtr";
         method get_name = (c"get_name", Params(0));
         method set_hide_flags = (c"set_hideFlags", Params(1));
         method instantiate = (c"Instantiate", Signature("UnityEngine.Object(UnityEngine.Object,UnityEngine.Vector3,UnityEngine.Quaternion)"));
+        method instantiate_in = (c"Instantiate", Signature("UnityEngine.Object(UnityEngine.Object,UnityEngine.Transform,System.Boolean)"));
+        method destroy = (c"Destroy", Signature("System.Void(UnityEngine.Object)"));
     }
 }
 
@@ -322,7 +325,11 @@ mono_class! {
         method get_forward = (c"get_forward", Params(0));
         method get_up = (c"get_up", Params(0));
         method set_local_position = (c"set_localPosition", Params(1));
+        method get_parent = (c"get_parent", Params(0));
+        method set_parent = (c"SetParent", Signature("System.Void(UnityEngine.Transform,System.Boolean)"));
         method get_child = (c"GetChild", Params(1));
+        method get_child_count = (c"get_childCount", Params(0));
+        method set_local_scale_method = (c"set_localScale", Params(1));
         method get_rotation = (c"get_rotation", Params(0));
         method transform_point = (c"TransformPoint", Signature("UnityEngine.Vector3(UnityEngine.Vector3)"));
         method is_child_of_method = (c"IsChildOf", Params(1));
@@ -332,6 +339,8 @@ mono_class! {
 mono_class! {
     /// `UnityEngine.GameObject`.
     pub(crate) struct GameObject in game_object = (c"UnityEngine.CoreModule", c"UnityEngine", c"GameObject") {
+        method ctor = (c".ctor", Params(0));
+        method set_active_method = (c"SetActive", Params(1));
         method get_transform = (c"get_transform", Params(0));
         method get_component = (c"GetComponent", Signature("UnityEngine.Component(System.Type)"));
         method add_component = (c"AddComponent", Signature("UnityEngine.Component(System.Type)"));
@@ -554,6 +563,7 @@ mono_class! {
 mono_class! {
     /// `Photon.Pun.PhotonView`.
     pub(crate) struct PhotonView in photon_view = (c"PhotonUnityNetworking", c"Photon.Pun", c"PhotonView") {
+        field scene_view_id: i32 = c"sceneViewId";
         method rpc = (c"RPC", Signature("System.Void(System.String,Photon.Pun.RpcTarget,System.Object[])"));
     }
 }
@@ -648,6 +658,48 @@ impl Object {
                 (original, position.as_ptr(), rotation.as_ptr())
             )
         }
+    }
+
+    /// `Object.Instantiate(original, parent, false)`: a copy of `original` under `parent`, at the same local position.
+    ///
+    /// For a component, the whole game object is copied and the matching component of the copy is returned.
+    pub(crate) fn instantiate_under(original: ObjPtr, parent: Transform) -> CallResult<ObjPtr> {
+        let original = require(original, "Object")?;
+        // SAFETY: attached thread; the overload was selected by its exact managed signature, `Object (Object, Transform, bool)`.
+        unsafe {
+            call_thunk!(
+                Self::instantiate_in(),
+                "Object.Instantiate",
+                fn(ObjPtr, Transform, MonoBool) -> ObjPtr,
+                (original, parent, 0)
+            )
+        }
+    }
+
+    /// `Object.Destroy(object)`: Unity destroys the object at the end of the frame.
+    pub(crate) fn destroy_later(object: ObjPtr) -> CallResult<()> {
+        let object = require(object, "Object")?;
+        // SAFETY: attached thread; this `Destroy` overload is `void (Object)`.
+        unsafe {
+            call_thunk!(
+                Self::destroy(),
+                "Object.Destroy",
+                fn(ObjPtr) -> (),
+                (object)
+            )
+        }
+    }
+
+    /// Whether `object` is not null and not destroyed, like `(bool)object` in C#.
+    ///
+    /// Reads the native pointer that Unity clears when it destroys an object, so no managed code runs and objects of an unloaded scene are safe to test.
+    ///
+    /// # Safety
+    ///
+    /// `object` must be null or a live managed object of a `UnityEngine.Object` type.
+    pub(crate) unsafe fn is_alive(object: ObjPtr) -> bool {
+        // SAFETY: guaranteed by the caller; every `UnityEngine.Object` has the field at the resolved offset.
+        !object.is_null() && unsafe { Object(object).cached_ptr().read() } != 0
     }
 
     /// Marks an object so Unity does not unload it as an unused asset.
@@ -805,6 +857,49 @@ impl Transform {
         }
     }
 
+    /// `Transform.localScale = value`.
+    pub(crate) fn set_local_scale(self, value: Vector3) -> CallResult<()> {
+        let transform = require(self.0, "Transform")?;
+        let value = boxed_vector3(value);
+        // SAFETY: attached thread; `set_localScale` is `void (Transform, Vector3)`.
+        unsafe {
+            call_thunk!(
+                Self::set_local_scale_method(),
+                "Transform.set_localScale",
+                fn(ObjPtr, *const Boxed<Vector3>) -> (),
+                (transform, value.as_ptr())
+            )
+        }
+    }
+
+    /// `Transform.parent`; null for a root object.
+    pub(crate) fn parent(self) -> CallResult<Transform> {
+        let transform = require(self.0, "Transform")?;
+        // SAFETY: attached thread; `get_parent` is `Transform (Transform)`.
+        unsafe {
+            call_thunk!(
+                Self::get_parent(),
+                "Transform.get_parent",
+                fn(ObjPtr) -> Transform,
+                (transform)
+            )
+        }
+    }
+
+    /// `Transform.SetParent(parent, false)`: moves the object under `parent`, or to the scene root for a null one, keeping its local position, rotation and scale.
+    pub(crate) fn reparent(self, parent: Transform) -> CallResult<()> {
+        let transform = require(self.0, "Transform")?;
+        // SAFETY: attached thread; this `SetParent` overload is `void (Transform, Transform, bool)` and accepts a null parent.
+        unsafe {
+            call_thunk!(
+                Self::set_parent(),
+                "Transform.SetParent",
+                fn(ObjPtr, Transform, MonoBool) -> (),
+                (transform, parent, 0)
+            )
+        }
+    }
+
     /// `Transform.GetChild(index)`.
     pub(crate) fn child(self, index: i32) -> CallResult<Transform> {
         let transform = require(self.0, "Transform")?;
@@ -818,9 +913,49 @@ impl Transform {
             )
         }
     }
+
+    /// `Transform.childCount`.
+    pub(crate) fn child_count(self) -> CallResult<i32> {
+        let transform = require(self.0, "Transform")?;
+        // SAFETY: attached thread; `get_childCount` is `int (Transform)`.
+        unsafe {
+            call_thunk!(
+                Self::get_child_count(),
+                "Transform.get_childCount",
+                fn(ObjPtr) -> i32,
+                (transform)
+            )
+        }
+    }
 }
 
 impl GameObject {
+    /// `new GameObject()`: an empty, active object at the root of the active scene.
+    pub(crate) fn create() -> CallResult<GameObject> {
+        // SAFETY: attached thread; GameObject is a reference type, the constructor runs right after allocation.
+        let object = require(
+            unsafe { crate::mono::alloc_object(Self::class()) },
+            "GameObject",
+        )?;
+        // SAFETY: attached thread; the parameterless constructor is `void (GameObject)`.
+        unsafe { call_thunk!(Self::ctor(), "GameObject..ctor", fn(ObjPtr) -> (), (object)) }?;
+        Ok(GameObject(object))
+    }
+
+    /// `GameObject.SetActive(active)`.
+    pub(crate) fn set_active(self, active: bool) -> CallResult<()> {
+        let object = require(self.0, "GameObject")?;
+        // SAFETY: attached thread; `SetActive` is `void (GameObject, bool)`.
+        unsafe {
+            call_thunk!(
+                Self::set_active_method(),
+                "GameObject.SetActive",
+                fn(ObjPtr, MonoBool) -> (),
+                (object, MonoBool::from(active))
+            )
+        }
+    }
+
     /// `GameObject.activeInHierarchy`: whether the object and all its parents are active.
     pub(crate) fn active_in_hierarchy(self) -> CallResult<bool> {
         get_plain::<MonoBool>(

@@ -384,6 +384,8 @@ settings_table! {
         discount_percent: i32 = 50,
         /// Takes a random share in the shop keeper's range instead of `discount_percent`.
         discount_random: bool = false,
+        /// Adds a fourth inventory slot, used with [`AppSettings::extra_slot_key`].
+        extra_slot: bool = false,
     }
 }
 
@@ -613,6 +615,8 @@ impl CheatSettings {
 
 /// `VK_OEM_3`, the `~` key on US layouts.
 pub(crate) const DEFAULT_MENU_KEY: i32 = 0xC0;
+/// The `4` key of the top row, next to the game's keys `1`-`3` of the other inventory slots.
+pub(crate) const DEFAULT_EXTRA_SLOT_KEY: i32 = 0x34;
 
 /// Hotkey flag: Ctrl must be held. A hotkey is one integer: the virtual-key code in the low byte, plus these flags.
 ///
@@ -732,6 +736,8 @@ settings_table! {
         cinematic_key: i32 = 0,
         /// Hotkey that discounts the held or last held shop item; `0` means none.
         discount_key: i32 = 0,
+        /// Hotkey of the fourth inventory slot, see [`ItemSettings::extra_slot`]; `0` means none.
+        extra_slot_key: i32 = DEFAULT_EXTRA_SLOT_KEY,
         esp_colors: EspColors = EspColors::DEFAULT,
         esp_text_sizes: EspTextSizes = EspTextSizes::DEFAULT,
         /// Position and size of the menu window, saved when the user moves or resizes it; `None` uses the default layout.
@@ -798,6 +804,7 @@ impl AppSettings {
             &mut self.aimbot_key,
             &mut self.cinematic_key,
             &mut self.discount_key,
+            &mut self.extra_slot_key,
         ] {
             if !is_valid_hotkey(*key) || taken.contains(key) {
                 *key = 0;
@@ -962,6 +969,21 @@ mod tests {
         app.freecam_key = 0x46;
         let app = app.validated();
         assert_eq!((app.freeze_extraction_key, app.freecam_key), (0x46, 0));
+    }
+
+    #[test]
+    fn extra_slot_key_defaults_to_four_and_yields_to_earlier_hotkeys() {
+        assert_eq!(
+            AppSettings::DEFAULT.validated().extra_slot_key,
+            DEFAULT_EXTRA_SLOT_KEY
+        );
+        let mut app = AppSettings::DEFAULT;
+        app.discount_key = DEFAULT_EXTRA_SLOT_KEY;
+        let app = app.validated();
+        assert_eq!(
+            (app.discount_key, app.extra_slot_key),
+            (DEFAULT_EXTRA_SLOT_KEY, 0)
+        );
     }
 
     #[test]
